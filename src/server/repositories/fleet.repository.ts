@@ -5,15 +5,24 @@ import {
   generatePasswordSalt,
   generateSalt,
   hashPassword,
+  sanitizeUser,
   type StoredUserRecord,
 } from '../services/auth.service.ts';
 import type {
+  BackupAuditEntry,
+  BackupExportPayload,
+  BackupMaintenancePlanRecord,
+  BackupScope,
+  BackupWorkOrderRecord,
   DashboardKPIs,
   FuelLog,
+  FuelType,
   MaintenancePlanWithStatus,
   MaintenanceRecord,
+  MaintenanceType,
   PublicTenantBranding,
   Role,
+  SafeUser,
   SparePart,
   Tenant,
   TenantStatus,
@@ -21,6 +30,7 @@ import type {
   Vehicle,
   VehicleStatus,
   WorkOrder,
+  WorkOrderPriority,
   WorkOrderStatus,
 } from '../../types/fleet.ts';
 import type { CreateVehicleDTO, UpdateOdometerDTO, UpdateVehicleDTO } from '../schemas/vehicle.schema.ts';
@@ -282,8 +292,8 @@ export class FleetRepository {
       plan: row.plan,
       status: row.status as TenantStatus,
       trialEndsAt: row.trialEndsAt.toISOString(),
-      maxVehicles: row.maxVehicles,
-      maxDrivers: row.maxDrivers,
+      maxVehicles: row.maxVehicles ?? 100,
+      maxDrivers: row.maxDrivers ?? 50,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -568,7 +578,7 @@ export class FleetRepository {
     const trialDays = params.trialDays ?? 14;
     const trialEndsAt = new Date(Date.now() + trialDays * 86_400_000);
     const maxVehicles = params.maxVehicles ?? 50;
-    const maxDrivers = params.maxDrivers ?? 25;
+    const maxDrivers = params.maxDrivers ?? 50;
     const primaryColor = params.primaryColor || '#0f172a';
     const secondaryColor = params.secondaryColor || '#2563eb';
     const salt = generateSalt();
@@ -1899,6 +1909,295 @@ export class FleetRepository {
       avgFleetKmPerUnit,
       monthlyCostSeries,
       vehicleEfficiencyRank,
+    };
+  }
+
+  // ---------------- DATABASE BACKUP EXPORT ----------------
+  async exportBackupData(params: {
+    scope: BackupScope;
+    tenantId: string | null;
+  }): Promise<{
+    tenant: Tenant | null;
+    data: BackupExportPayload['data'];
+  } | null> {
+    const isTenantScope = params.scope === 'tenant';
+    if (isTenantScope && !params.tenantId) {
+      return null;
+    }
+
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      const tenant = isTenantScope
+        ? db.tenants.find((t) => t.id === params.tenantId) || null
+        : null;
+      if (isTenantScope && !tenant) return null;
+
+      const filterByTenant = <T extends { tenantId: string | null }>(items: T[]) =>
+        isTenantScope ? items.filter((item) => item.tenantId === params.tenantId) : items;
+
+      const tenants = isTenantScope && tenant ? [tenant] : [...db.tenants];
+      const users = filterByTenant(db.users).map(sanitizeUser);
+      const vehicles = filterByTenant(db.vehicles);
+      const maintenancePlans: BackupMaintenancePlanRecord[] = filterByTenant(db.maintenancePlans).map((p) => ({
+        ...p,
+      }));
+      const workOrders: BackupWorkOrderRecord[] = filterByTenant(db.workOrders).map((w) => ({
+        ...w,
+      }));
+      const spareParts = filterByTenant(db.spareParts);
+      const maintenanceRecords: MaintenanceRecord[] = filterByTenant(db.maintenanceRecords).map((r) => ({
+        ...r,
+      }));
+      const fuelLogs: FuelLog[] = filterByTenant(db.fuelLogs).map((f) => ({
+        ...f,
+      }));
+
+      return {
+        tenant,
+        data: {
+          tenants,
+          users,
+          vehicles,
+          maintenancePlans,
+          maintenanceRecords,
+          workOrders,
+          spareParts,
+          fuelLogs,
+          auditLogs: [],
+        },
+      };
+    }
+
+    const whereTenant = isTenantScope && params.tenantId ? { tenantId: params.tenantId } : undefined;
+    const tenantRows = isTenantScope && params.tenantId
+      ? await prisma.tenant.findMany({ where: { id: params.tenantId } })
+      : await prisma.tenant.findMany({ orderBy: { createdAt: 'asc' } });
+
+    if (isTenantScope && tenantRows.length === 0) {
+      return null;
+    }
+
+    const [
+      userRows,
+      vehicleRows,
+      planRows,
+      recordRows,
+      workOrderRows,
+      partRows,
+      fuelRows,
+      auditRows,
+    ] = await Promise.all([
+      prisma.user.findMany({
+        where: whereTenant,
+        select: {
+          id: true,
+          tenantId: true,
+          email: true,
+          role: true,
+          name: true,
+          phone: true,
+          licenseNumber: true,
+          specialty: true,
+          active: true,
+          mustChangePassword: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.vehicle.findMany({
+        where: whereTenant,
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.maintenancePlan.findMany({
+        where: whereTenant,
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.maintenanceRecord.findMany({
+        where: whereTenant,
+        orderBy: { performedAt: 'desc' },
+      }),
+      prisma.workOrder.findMany({
+        where: whereTenant,
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.sparePart.findMany({
+        where: whereTenant,
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.fuelLog.findMany({
+        where: whereTenant,
+        orderBy: { loggedAt: 'desc' },
+      }),
+      prisma.auditLog.findMany({
+        where: whereTenant,
+        orderBy: { timestamp: 'desc' },
+        take: 2000,
+      }),
+    ]);
+
+    const tenants = tenantRows.map((row) => this.mapTenantRow(row));
+    const tenant = isTenantScope ? tenants[0] ?? null : null;
+
+    const users: SafeUser[] = userRows.map((u) => ({
+      id: u.id,
+      tenantId: u.tenantId,
+      email: u.email,
+      role: u.role as Role,
+      name: u.name,
+      phone: u.phone || undefined,
+      licenseNumber: u.licenseNumber || undefined,
+      specialty: u.specialty || undefined,
+      active: u.active,
+      mustChangePassword: u.mustChangePassword,
+      createdAt: u.createdAt.toISOString(),
+    }));
+
+    const vehicles: Vehicle[] = vehicleRows.map((v) => ({
+      id: v.id,
+      tenantId: v.tenantId,
+      plate: v.plate,
+      brand: v.brand,
+      model: v.model,
+      year: v.year,
+      vin: v.vin,
+      fuelType: v.fuelType as FuelType,
+      currentOdometer: v.currentOdometer,
+      baselineKmPerUnit: v.baselineKmPerUnit,
+      status: v.status as VehicleStatus,
+      assignedDriverId: v.assignedDriverId,
+      notes: v.notes,
+      createdAt: v.createdAt.toISOString(),
+      updatedAt: v.updatedAt.toISOString(),
+    }));
+
+    const maintenancePlans: BackupMaintenancePlanRecord[] = planRows.map((p) => ({
+      id: p.id,
+      tenantId: p.tenantId,
+      vehicleId: p.vehicleId,
+      name: p.name,
+      description: p.description,
+      maintenanceType: p.maintenanceType as MaintenanceType,
+      intervalKm: p.intervalKm,
+      intervalDays: p.intervalDays,
+      warningThresholdKm: p.warningThresholdKm,
+      warningThresholdDays: p.warningThresholdDays,
+      lastPerformedKm: p.lastPerformedKm,
+      lastPerformedAt: p.lastPerformedAt.toISOString(),
+      nextDueKm: p.nextDueKm,
+      nextDueAt: p.nextDueAt ? p.nextDueAt.toISOString() : null,
+      notifyDriver: p.notifyDriver,
+      notifyAdmin: p.notifyAdmin,
+      lastAlertSentAt: p.lastAlertSentAt ? p.lastAlertSentAt.toISOString() : null,
+      active: p.active,
+      createdAt: p.createdAt.toISOString(),
+      updatedAt: p.updatedAt.toISOString(),
+    }));
+
+    const maintenanceRecords: MaintenanceRecord[] = recordRows.map((r) => ({
+      id: r.id,
+      tenantId: r.tenantId,
+      vehicleId: r.vehicleId,
+      planId: r.planId,
+      workOrderId: r.workOrderId,
+      maintenanceType: r.maintenanceType as MaintenanceType,
+      title: r.title,
+      description: r.description,
+      performedAt: r.performedAt.toISOString(),
+      odometerAtService: r.odometerAtService,
+      laborCost: r.laborCost,
+      partsCost: r.partsCost,
+      totalCost: r.totalCost,
+      performedBy: r.performedBy,
+      receiptUrl: r.receiptUrl,
+      createdAt: r.createdAt.toISOString(),
+    }));
+
+    const workOrders: BackupWorkOrderRecord[] = workOrderRows.map((w) => ({
+      id: w.id,
+      tenantId: w.tenantId,
+      code: w.code,
+      vehicleId: w.vehicleId,
+      reportedById: w.reportedById,
+      assignedMechanicId: w.assignedMechanicId,
+      externalWorkshop: w.externalWorkshop,
+      title: w.title,
+      failureDescription: w.failureDescription,
+      maintenanceType: w.maintenanceType as MaintenanceType,
+      priority: w.priority as WorkOrderPriority,
+      status: w.status as WorkOrderStatus,
+      odometerAtReport: w.odometerAtReport,
+      laborCost: w.laborCost,
+      partsCost: w.partsCost,
+      totalCost: w.totalCost,
+      evidenceUrls: w.evidenceUrls,
+      resolutionNotes: w.resolutionNotes,
+      startedAt: w.startedAt ? w.startedAt.toISOString() : null,
+      completedAt: w.completedAt ? w.completedAt.toISOString() : null,
+      createdAt: w.createdAt.toISOString(),
+      updatedAt: w.updatedAt.toISOString(),
+    }));
+
+    const spareParts: SparePart[] = partRows.map((s) => ({
+      id: s.id,
+      tenantId: s.tenantId,
+      workOrderId: s.workOrderId,
+      sku: s.sku,
+      name: s.name,
+      category: s.category,
+      quantity: s.quantity,
+      unitCost: s.unitCost,
+      totalCost: s.totalCost,
+      supplier: s.supplier,
+      createdAt: s.createdAt.toISOString(),
+    }));
+
+    const fuelLogs: FuelLog[] = fuelRows.map((f) => ({
+      id: f.id,
+      tenantId: f.tenantId,
+      vehicleId: f.vehicleId,
+      driverId: f.driverId,
+      loggedAt: f.loggedAt.toISOString(),
+      odometerKm: f.odometerKm,
+      previousOdometerKm: f.previousOdometerKm,
+      distanceKm: f.distanceKm,
+      volumeUnits: f.volumeUnits,
+      unitPrice: f.unitPrice,
+      totalCost: f.totalCost,
+      kmPerUnit: f.kmPerUnit,
+      isAnomalous: f.isAnomalous,
+      anomalyReason: f.anomalyReason,
+      stationName: f.stationName,
+      receiptUrl: f.receiptUrl,
+      notes: f.notes,
+      createdAt: f.createdAt.toISOString(),
+    }));
+
+    const auditLogs: BackupAuditEntry[] = auditRows.map((a) => ({
+      id: a.id,
+      tenantId: a.tenantId,
+      userId: a.userId,
+      userEmail: a.userEmail,
+      action: a.action,
+      entity: a.entity,
+      entityId: a.entityId,
+      metadata: a.metadata,
+      ip: a.ip,
+      timestamp: a.timestamp.toISOString(),
+    }));
+
+    return {
+      tenant,
+      data: {
+        tenants,
+        users,
+        vehicles,
+        maintenancePlans,
+        maintenanceRecords,
+        workOrders,
+        spareParts,
+        fuelLogs,
+        auditLogs,
+      },
     };
   }
 }

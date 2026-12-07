@@ -212,7 +212,7 @@ async function ensureSchemaReady(pool: Pool): Promise<void> {
         "status" "TenantStatus" NOT NULL DEFAULT 'TRIAL',
         "trialEndsAt" TIMESTAMP(3) NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '14 days'),
         "maxVehicles" INTEGER NOT NULL DEFAULT 100,
-        "maxDrivers" INTEGER NOT NULL DEFAULT 25,
+        "maxDrivers" INTEGER NOT NULL DEFAULT 50,
         "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
         "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
         CONSTRAINT "Tenant_pkey" PRIMARY KEY ("id")
@@ -236,13 +236,15 @@ async function ensureSchemaReady(pool: Pool): Promise<void> {
       ALTER TABLE "Tenant" ADD COLUMN IF NOT EXISTS "plan" TEXT NOT NULL DEFAULT 'pro';
       ALTER TABLE "Tenant" ADD COLUMN IF NOT EXISTS "trialEndsAt" TIMESTAMP(3) NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '14 days');
       ALTER TABLE "Tenant" ADD COLUMN IF NOT EXISTS "maxVehicles" INTEGER NOT NULL DEFAULT 100;
-      ALTER TABLE "Tenant" ADD COLUMN IF NOT EXISTS "maxDrivers" INTEGER NOT NULL DEFAULT 25;
+      ALTER TABLE "Tenant" ADD COLUMN IF NOT EXISTS "maxDrivers" INTEGER NOT NULL DEFAULT 50;
+      ALTER TABLE "Tenant" ALTER COLUMN "maxDrivers" SET DEFAULT 50;
       ALTER TABLE "Tenant" ADD COLUMN IF NOT EXISTS "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
       ALTER TABLE "Tenant" ADD COLUMN IF NOT EXISTS "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
       CREATE INDEX IF NOT EXISTS "Tenant_customDomain_idx" ON "Tenant"("customDomain");
       UPDATE "Tenant" SET "contactEmail" = '' WHERE "contactEmail" IS NULL;
       UPDATE "Tenant" SET "primaryColor" = '#0f172a' WHERE "primaryColor" IS NULL;
       UPDATE "Tenant" SET "secondaryColor" = '#2563eb' WHERE "secondaryColor" IS NULL;
+      UPDATE "Tenant" SET "maxDrivers" = 50 WHERE "maxDrivers" IS NULL;
       UPDATE "Tenant" SET "trialEndsAt" = CURRENT_TIMESTAMP + INTERVAL '14 days' WHERE "trialEndsAt" IS NULL;
 
       DO $$ BEGIN ALTER TABLE "Tenant" ALTER COLUMN "brandName" DROP NOT NULL; EXCEPTION WHEN undefined_column THEN null; END $$;

@@ -24,7 +24,7 @@ export const createSuperAdminTenantSchema = z.object({
     .default('PRO'),
   status: z.enum(['TRIAL', 'ACTIVE', 'SUSPENDED', 'EXPIRED']).default('ACTIVE'),
   maxVehicles: z.coerce.number().int().min(1, 'Mínimo 1 vehículo').max(50000, 'Máximo 50,000 vehículos').default(50),
-  maxDrivers: z.coerce.number().int().min(1, 'Mínimo 1 conductor').max(50000, 'Máximo 50,000 conductores').default(25),
+  maxDrivers: z.coerce.number().int().min(1, 'Mínimo 1 conductor').max(50000, 'Máximo 50,000 conductores').default(50),
   primaryColor: z
     .string()
     .trim()

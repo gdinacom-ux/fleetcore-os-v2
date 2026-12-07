@@ -50,6 +50,7 @@ export interface Tenant {
   status: TenantStatus;
   trialEndsAt: string;
   maxVehicles: number;
+  maxDrivers: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -239,3 +240,104 @@ export interface DashboardKPIs {
     anomalies: number;
   }>;
 }
+
+export type BackupScope = 'tenant' | 'global';
+
+export interface BackupSummaryCounts {
+  tenants: number;
+  users: number;
+  vehicles: number;
+  maintenancePlans: number;
+  maintenanceRecords: number;
+  workOrders: number;
+  spareParts: number;
+  fuelLogs: number;
+  auditLogs: number;
+}
+
+export interface BackupAuditEntry {
+  id: string;
+  tenantId: string;
+  userId: string;
+  userEmail: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  metadata: unknown;
+  ip?: string | null;
+  timestamp: string;
+}
+
+export interface BackupMaintenancePlanRecord {
+  id: string;
+  tenantId: string;
+  vehicleId: string;
+  name: string;
+  description?: string | null;
+  maintenanceType: MaintenanceType;
+  intervalKm?: number | null;
+  intervalDays?: number | null;
+  warningThresholdKm: number;
+  warningThresholdDays: number;
+  lastPerformedKm: number;
+  lastPerformedAt: string;
+  nextDueKm?: number | null;
+  nextDueAt?: string | null;
+  notifyDriver: boolean;
+  notifyAdmin: boolean;
+  lastAlertSentAt?: string | null;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BackupWorkOrderRecord {
+  id: string;
+  tenantId: string;
+  code: string;
+  vehicleId: string;
+  reportedById?: string | null;
+  assignedMechanicId?: string | null;
+  externalWorkshop?: string | null;
+  title: string;
+  failureDescription: string;
+  maintenanceType: MaintenanceType;
+  priority: WorkOrderPriority;
+  status: WorkOrderStatus;
+  odometerAtReport: number;
+  laborCost: number;
+  partsCost: number;
+  totalCost: number;
+  evidenceUrls: string[];
+  resolutionNotes?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BackupExportPayload {
+  format: 'fleetcore-os-backup';
+  schemaVersion: '1.0.0';
+  exportedAt: string;
+  scope: BackupScope;
+  exportedBy: {
+    id: string;
+    email: string;
+    role: Role;
+  };
+  tenant: Tenant | null;
+  summary: BackupSummaryCounts;
+  data: {
+    tenants: Tenant[];
+    users: SafeUser[];
+    vehicles: Vehicle[];
+    maintenancePlans: BackupMaintenancePlanRecord[];
+    maintenanceRecords: MaintenanceRecord[];
+    workOrders: BackupWorkOrderRecord[];
+    spareParts: SparePart[];
+    fuelLogs: FuelLog[];
+    auditLogs: BackupAuditEntry[];
+  };
+}
+

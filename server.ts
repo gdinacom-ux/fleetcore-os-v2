@@ -38,6 +38,7 @@ import { dashboardRouter } from './src/server/routes/dashboard.routes.ts';
 import { tenantRouter } from './src/server/routes/tenant.routes.ts';
 import { brandingRouter } from './src/server/routes/branding.routes.ts';
 import { superAdminRouter } from './src/server/routes/superadmin.routes.ts';
+import { backupRouter } from './src/server/routes/backup.routes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -331,6 +332,7 @@ async function startServer() {
   app.use('/api/tenants', tenantRouter);
   app.use('/api/superadmin', superAdminRouter);
   app.use('/api/tenant/branding', brandingRouter);
+  app.use('/api/v1/tenant/backup', backupRouter);
 
   // --- Error Handler ---
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

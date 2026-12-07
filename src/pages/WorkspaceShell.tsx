@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowLeft,
   CalendarCheck,
   Fuel,
   LayoutDashboard,
@@ -31,7 +32,7 @@ interface WorkspaceShellProps {
 }
 
 export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ initialTab }) => {
-  const { user, tenant, logout } = useFleetStore();
+  const { user, tenant, logout, impersonatorSession, exitImpersonation } = useFleetStore();
   const { branding } = useTenantTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -203,6 +204,24 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ initialTab }) =>
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
+        {impersonatorSession ? (
+          <div className="bg-slate-900 text-white px-6 py-2 text-xs flex flex-wrap items-center justify-between gap-3 no-print">
+            <span>
+              Vista de soporte como Admin de Flota · SuperAdmin:{' '}
+              <strong className="font-semibold">{impersonatorSession.user.email}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void exitImpersonation().then(() => navigate('/super-admin'));
+              }}
+              className="px-3 py-1 bg-white text-slate-900 hover:bg-slate-100 rounded-md font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Volver a SuperAdmin</span>
+            </button>
+          </div>
+        ) : null}
         <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <button

@@ -108,6 +108,10 @@ interface FleetState {
     removeLogo?: boolean;
     removeFavicon?: boolean;
   }) => Promise<Tenant>;
+  downloadDatabaseBackup: (opts?: {
+    tenantId?: string;
+    scope?: 'tenant' | 'global';
+  }) => Promise<{ filename: string; sizeBytes: number }>;
 }
 
 export const useFleetStore = create<FleetState>((set, get) => ({
@@ -373,5 +377,51 @@ export const useFleetStore = create<FleetState>((set, get) => ({
       set({ tenant: data.tenant });
     }
     return data.tenant;
+  },
+
+  downloadDatabaseBackup: async (opts) => {
+    const token = get().accessToken;
+    if (!token) {
+      throw new Error('Debes iniciar sesión para exportar un respaldo.');
+    }
+
+    const params = new URLSearchParams();
+    if (opts?.tenantId) params.set('tenantId', opts.tenantId);
+    if (opts?.scope) params.set('scope', opts.scope);
+    const qs = params.toString();
+
+    const res = await fetch(`/api/v1/tenant/backup${qs ? `?${qs}` : ''}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+
+    if (!res.ok) {
+      const errJson = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(errJson.message || `Error HTTP ${res.status} al generar respaldo.`);
+    }
+
+    const disposition = res.headers.get('content-disposition') || '';
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const headerFilename = res.headers.get('x-backup-filename');
+    const fallbackSlug = opts?.scope === 'global' ? 'global' : (get().tenant?.slug || 'tenant');
+    const filename =
+      match?.[1] ||
+      headerFilename ||
+      `fleetcore-backup-${fallbackSlug}-${new Date().toISOString().slice(0, 10)}.json`;
+
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+
+    return { filename, sizeBytes: blob.size };
   },
 }));

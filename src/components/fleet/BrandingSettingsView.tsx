@@ -2,11 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  DatabaseBackup,
+  Download,
   Globe,
   ImagePlus,
+  Loader2,
   Palette,
   RotateCcw,
   Save,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -32,7 +36,7 @@ const THEME_PRESETS = [
 ];
 
 export const BrandingSettingsView: React.FC = () => {
-  const { user, tenant, platformTenants, updateTenantBranding } = useFleetStore();
+  const { user, tenant, platformTenants, updateTenantBranding, downloadDatabaseBackup } = useFleetStore();
   const { setLivePreviewBranding, refreshPublicTenants } = useTenantTheme();
 
   const isSuperAdmin = user?.role === 'super_admin';
@@ -59,6 +63,7 @@ export const BrandingSettingsView: React.FC = () => {
   const [removeFavicon, setRemoveFavicon] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState<'tenant' | 'global' | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
@@ -185,6 +190,33 @@ export const BrandingSettingsView: React.FC = () => {
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleExportBackup = async (scope: 'tenant' | 'global') => {
+    if (!activeTargetTenant && scope === 'tenant') return;
+    setExportingBackup(scope);
+    setFeedback(null);
+    try {
+      const result = await downloadDatabaseBackup(
+        scope === 'global'
+          ? { scope: 'global' }
+          : isSuperAdmin && activeTargetTenant
+            ? { tenantId: activeTargetTenant.id, scope: 'tenant' }
+            : undefined,
+      );
+      const kb = Math.max(1, Math.round(result.sizeBytes / 1024));
+      setFeedback({
+        type: 'ok',
+        text: `Respaldo generado y descargado correctamente: ${result.filename} (${kb} KB).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'No se pudo exportar la copia de seguridad.',
+      });
+    } finally {
+      setExportingBackup(null);
     }
   };
 
@@ -568,6 +600,79 @@ export const BrandingSettingsView: React.FC = () => {
                   />
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* Database Backup Card */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-800 flex items-center justify-center shrink-0">
+                  <DatabaseBackup className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="font-display text-sm font-bold text-slate-900">
+                    Respaldar Base de Datos
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Exportación JSON estructurada y verificada por rol
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <ShieldCheck className="w-3 h-3" />
+                <span>RBAC</span>
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Genera una copia de seguridad portátil con vehículos, planes preventivos, historiales de mantenimiento,
+              órdenes de trabajo, repuestos, cargas de combustible, auditoría y usuarios de{' '}
+              <span className="font-semibold text-slate-800">{activeTargetTenant.brandName}</span> (sin contraseñas ni
+              hashes sensibles).
+            </p>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                disabled={exportingBackup !== null}
+                onClick={() => void handleExportBackup('tenant')}
+                className="flex-1 px-4 py-2.5 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-sm"
+                style={{ backgroundColor: primaryColor, color: previewPrimaryFg }}
+              >
+                {exportingBackup === 'tenant' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Compilando respaldo...</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Exportar Copia de Seguridad (.json)</span>
+                  </>
+                )}
+              </button>
+
+              {isSuperAdmin ? (
+                <button
+                  type="button"
+                  disabled={exportingBackup !== null}
+                  onClick={() => void handleExportBackup('global')}
+                  className="px-4 py-2.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {exportingBackup === 'global' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Exportando global...</span>
+                    </>
+                  ) : (
+                    <>
+                      <DatabaseBackup className="w-4 h-4" />
+                      <span>Respaldo Global</span>
+                    </>
+                  )}
+                </button>
+              ) : null}
             </div>
           </div>
         </div>

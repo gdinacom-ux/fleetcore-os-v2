@@ -1,96 +1,155 @@
 import crypto from 'crypto';
-import jwt from 'jsonwebtoken';
-import type { User } from '@prisma/client';
+import type { Role, SafeUser } from '../../types/fleet.ts';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'fleetcore-super-secret-key-change-in-production';
-const JWT_EXPIRES_IN = '7d';
-
-const loginAttempts = new Map<string, { count: number; lockUntil?: number }>();
-
-export interface JwtPayload {
-  sub: string;
-  email: string;
-  role: string;
-  tenantId?: string | null;
-  name: string;
+export interface StoredUserRecord extends SafeUser {
+  salt: string;
+  passwordHash: string;
 }
 
-export type StoredUserRecord = User;
-
-export function generateSalt(): string {
+export function generatePasswordSalt(): string {
   return crypto.randomBytes(16).toString('hex');
 }
 
-export const generatePasswordSalt = generateSalt;
+export const generateSalt = generatePasswordSalt;
 
 export function hashPassword(password: string, salt: string): string {
-  return crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
+  return crypto.scryptSync(password, salt, 64).toString('hex');
 }
 
 export function verifyPassword(password: string, salt: string, storedHash: string): boolean {
-  const hash = hashPassword(password, salt);
-  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(storedHash, 'hex'));
-}
-
-export function issueAccessToken(user: Pick<User, 'id' | 'email' | 'role' | 'tenantId' | 'name'>): string {
-  return jwt.sign(
-    {
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-      tenantId: user.tenantId,
-      name: user.name,
-    },
-    JWT_SECRET,
-    { expiresIn: JWT_EXPIRES_IN }
-  );
-}
-
-export function verifyAccessToken(token: string): JwtPayload | null {
+  if (!password || !storedHash || !salt) return false;
   try {
-    return jwt.verify(token, JWT_SECRET) as JwtPayload;
+    const actual = Buffer.from(hashPassword(password, salt), 'hex');
+    const expected = Buffer.from(storedHash, 'hex');
+    if (actual.length === 0 || actual.length !== expected.length) return false;
+    return crypto.timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
+}
+
+const ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || crypto.randomBytes(32).toString('hex');
+const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || crypto.randomBytes(32).toString('hex');
+
+export interface JwtPayload {
+  sub: string;
+  tenantId: string | null;
+  role: Role;
+  email: string;
+  jti: string;
+  exp: number;
+}
+
+function signJwt(payload: JwtPayload, secret: string): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
+  return `${header}.${body}.${sig}`;
+}
+
+function verifyJwt(token: string, secret: string): JwtPayload | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [header, body, sig] = parts;
+    const expected = crypto.createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
+    if (sig.length !== expected.length) return null;
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as JwtPayload;
+    if (typeof parsed.exp !== 'number' || Date.now() > parsed.exp) return null;
+    return parsed;
   } catch {
     return null;
   }
 }
 
-export function sanitizeUser(user: User) {
-  const { passwordHash, salt, ...safeUser } = user;
-  return safeUser;
+export function issueAccessToken(user: Pick<SafeUser, 'id' | 'tenantId' | 'role' | 'email'>): string {
+  return signJwt(
+    {
+      sub: user.id,
+      tenantId: user.tenantId ?? null,
+      role: user.role,
+      email: user.email,
+      jti: crypto.randomUUID(),
+      exp: Date.now() + 60 * 60 * 1000,
+    },
+    ACCESS_SECRET,
+  );
 }
 
-export function checkLoginRateLimit(key: string): { allowed: boolean; retryAfterSec?: number } {
-  const record = loginAttempts.get(key);
-  if (!record) return { allowed: true };
-
-  if (record.lockUntil && Date.now() < record.lockUntil) {
-    const retryAfterSec = Math.ceil((record.lockUntil - Date.now()) / 1000);
-    return { allowed: false, retryAfterSec };
-  }
-
-  if (record.lockUntil && Date.now() >= record.lockUntil) {
-    loginAttempts.delete(key);
-    return { allowed: true };
-  }
-
-  return { allowed: true };
+export function issueRefreshToken(user: Pick<SafeUser, 'id' | 'tenantId' | 'role' | 'email'>): string {
+  return signJwt(
+    {
+      sub: user.id,
+      tenantId: user.tenantId ?? null,
+      role: user.role,
+      email: user.email,
+      jti: crypto.randomUUID(),
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    },
+    REFRESH_SECRET,
+  );
 }
 
-export function recordLoginFailure(key: string): { locked: boolean; remaining: number; retryAfterSec?: number } {
-  const record = loginAttempts.get(key) || { count: 0 };
-  record.count += 1;
+export function verifyAccessToken(token: string): JwtPayload | null {
+  return verifyJwt(token, ACCESS_SECRET);
+}
 
-  if (record.count >= 5) {
-    const lockTimeMs = 15 * 60 * 1000;
-    record.lockUntil = Date.now() + lockTimeMs;
-    loginAttempts.set(key, record);
-    return { locked: true, remaining: 0, retryAfterSec: 900 };
+export function verifyRefreshToken(token: string): JwtPayload | null {
+  return verifyJwt(token, REFRESH_SECRET);
+}
+
+export function sanitizeUser(user: StoredUserRecord): SafeUser {
+  const { salt: _s, passwordHash: _p, ...safe } = user;
+  return safe;
+}
+
+interface LoginAttemptBucket {
+  failures: number;
+  lockedUntil: number;
+  lastAttemptAt: number;
+}
+
+const loginBuckets = new Map<string, LoginAttemptBucket>();
+const MAX_FAILURES = 6;
+const LOCKOUT_MS = 5 * 60 * 1000;
+const WINDOW_MS = 15 * 60 * 1000;
+
+export function checkLoginRateLimit(key: string): { allowed: boolean; retryAfterSec: number; remaining: number } {
+  const now = Date.now();
+  const bucket = loginBuckets.get(key);
+  if (!bucket) return { allowed: true, retryAfterSec: 0, remaining: MAX_FAILURES };
+  if (bucket.lockedUntil > now) {
+    return { allowed: false, retryAfterSec: Math.ceil((bucket.lockedUntil - now) / 1000), remaining: 0 };
+  }
+  if (now - bucket.lastAttemptAt > WINDOW_MS) {
+    loginBuckets.delete(key);
+    return { allowed: true, retryAfterSec: 0, remaining: MAX_FAILURES };
+  }
+  return { allowed: true, retryAfterSec: 0, remaining: Math.max(0, MAX_FAILURES - bucket.failures) };
+}
+
+export function recordLoginFailure(key: string): { locked: boolean; remaining: number; retryAfterSec: number } {
+  const now = Date.now();
+  const existing = loginBuckets.get(key);
+  const bucket: LoginAttemptBucket =
+    existing && now - existing.lastAttemptAt <= WINDOW_MS
+      ? existing
+      : { failures: 0, lockedUntil: 0, lastAttemptAt: now };
+
+  bucket.failures += 1;
+  bucket.lastAttemptAt = now;
+
+  if (bucket.failures >= MAX_FAILURES) {
+    bucket.lockedUntil = now + LOCKOUT_MS;
+    loginBuckets.set(key, bucket);
+    return { locked: true, remaining: 0, retryAfterSec: Math.ceil(LOCKOUT_MS / 1000) };
   }
 
-  loginAttempts.set(key, record);
-  return { locked: false, remaining: 5 - record.count };
+  loginBuckets.set(key, bucket);
+  return { locked: false, remaining: Math.max(0, MAX_FAILURES - bucket.failures), retryAfterSec: 0 };
 }
 
 export function clearLoginFailures(key: string): void {
-  loginAttempts.delete(key);
+  loginBuckets.delete(key);
 }

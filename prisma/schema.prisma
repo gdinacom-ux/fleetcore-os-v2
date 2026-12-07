@@ -1,0 +1,326 @@
+// ============================================================================
+// FleetCore OS — Prisma Schema v7+ (PostgreSQL / Supabase)
+// SaaS Multi-Tenant de Registro y Control de Mantenimientos Vehiculares
+// ============================================================================
+// Aislamiento Multi-Tenant estricto:
+//   1. Capa de Aplicación: cada consulta en repositorios/controladores filtra
+//      obligatoriamente por `tenantId` derivado del JWT verificado en servidor.
+//   2. Capa de Base de Datos: políticas Row Level Security (RLS) en `prisma/rls.sql`
+//      sobre Tenant, User, Vehicle, MaintenancePlan, MaintenanceRecord, WorkOrder,
+//      SparePart, FuelLog y AuditLog.
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TenantStatus {
+  TRIAL
+  ACTIVE
+  SUSPENDED
+  EXPIRED
+}
+
+enum Role {
+  super_admin
+  tenant_admin
+  mechanic
+  driver
+}
+
+enum VehicleStatus {
+  ACTIVE
+  IN_SHOP
+  INACTIVE
+}
+
+enum FuelType {
+  GASOLINE
+  DIESEL
+  HYBRID
+  ELECTRIC
+  LPG
+}
+
+enum MaintenanceType {
+  PREVENTIVE
+  CORRECTIVE
+  INSPECTION
+}
+
+enum WorkOrderStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum WorkOrderPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model Tenant {
+  id             String       @id @default(uuid())
+  slug           String       @unique
+  brandName      String?
+  shortName      String
+  logoUrl        String?
+  faviconUrl     String?
+  primaryColor   String       @default("#0f172a")
+  secondaryColor String       @default("#2563eb")
+  customDomain   String?
+  contactEmail   String
+  phone          String?
+  address        String?
+  timezone       String       @default("America/Bogota")
+  currency       String       @default("USD")
+  distanceUnit   String       @default("km")
+  volumeUnit     String       @default("L")
+  plan           String       @default("pro")
+  status         TenantStatus @default(TRIAL)
+  trialEndsAt    DateTime
+  maxVehicles    Int          @default(100)
+  maxDrivers     Int          @default(50)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  users              User[]
+  vehicles           Vehicle[]
+  maintenancePlans   MaintenancePlan[]
+  maintenanceRecords MaintenanceRecord[]
+  workOrders         WorkOrder[]
+  spareParts         SparePart[]
+  fuelLogs           FuelLog[]
+
+  @@index([status, trialEndsAt])
+}
+
+model User {
+  id                 String   @id @default(uuid())
+  tenantId           String?
+  tenant             Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  email              String   @unique
+  passwordHash       String
+  salt               String
+  mustChangePassword Boolean  @default(false)
+  role               Role     @default(driver)
+  name               String
+  phone              String?
+  licenseNumber      String?
+  specialty          String?
+  active             Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  assignedVehicles   Vehicle[]   @relation("DriverVehicles")
+  reportedWorkOrders WorkOrder[] @relation("ReportedWorkOrders")
+  assignedWorkOrders WorkOrder[] @relation("MechanicWorkOrders")
+  fuelLogs           FuelLog[]
+
+  @@index([tenantId])
+  @@index([tenantId, role, active])
+}
+
+model Vehicle {
+  id                String        @id @default(uuid())
+  tenantId          String
+  tenant            Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plate             String
+  brand             String
+  model             String
+  year              Int
+  vin               String
+  fuelType          FuelType      @default(GASOLINE)
+  currentOdometer   Int           @default(0)
+  baselineKmPerUnit Float         @default(10.0)
+  status            VehicleStatus @default(ACTIVE)
+  assignedDriverId  String?
+  assignedDriver    User?         @relation("DriverVehicles", fields: [assignedDriverId], references: [id], onDelete: SetNull)
+  notes             String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  maintenancePlans   MaintenancePlan[]
+  maintenanceRecords MaintenanceRecord[]
+  workOrders         WorkOrder[]
+  fuelLogs           FuelLog[]
+
+  @@unique([tenantId, plate])
+  @@unique([tenantId, vin])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([tenantId, assignedDriverId])
+}
+
+model MaintenancePlan {
+  id                   String          @id @default(uuid())
+  tenantId             String
+  tenant               Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vehicleId            String
+  vehicle              Vehicle         @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  name                 String
+  description          String?
+  maintenanceType      MaintenanceType @default(PREVENTIVE)
+  intervalKm           Int?
+  intervalDays         Int?
+  warningThresholdKm   Int             @default(500)
+  warningThresholdDays Int             @default(14)
+  lastPerformedKm      Int             @default(0)
+  lastPerformedAt      DateTime        @default(now())
+  nextDueKm            Int?
+  nextDueAt            DateTime?
+  notifyDriver         Boolean         @default(true)
+  notifyAdmin          Boolean         @default(true)
+  lastAlertSentAt      DateTime?
+  active               Boolean         @default(true)
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  records MaintenanceRecord[]
+
+  @@index([tenantId])
+  @@index([tenantId, vehicleId, active])
+}
+
+model WorkOrder {
+  id                 String            @id @default(uuid())
+  tenantId           String
+  tenant             Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  code               String
+  vehicleId          String
+  vehicle            Vehicle           @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  reportedById       String?
+  reportedBy         User?             @relation("ReportedWorkOrders", fields: [reportedById], references: [id], onDelete: SetNull)
+  assignedMechanicId String?
+  assignedMechanic   User?             @relation("MechanicWorkOrders", fields: [assignedMechanicId], references: [id], onDelete: SetNull)
+  externalWorkshop   String?
+  title              String
+  failureDescription String
+  maintenanceType    MaintenanceType   @default(CORRECTIVE)
+  priority           WorkOrderPriority @default(MEDIUM)
+  status             WorkOrderStatus   @default(PENDING)
+  odometerAtReport   Int
+  laborCost          Float             @default(0)
+  partsCost          Float             @default(0)
+  totalCost          Float             @default(0)
+  evidenceUrls       String[]
+  resolutionNotes    String?
+  startedAt          DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  spareParts SparePart[]
+  records    MaintenanceRecord[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([tenantId, assignedMechanicId])
+  @@index([tenantId, vehicleId])
+}
+
+model SparePart {
+  id          String    @id @default(uuid())
+  tenantId    String
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  workOrderId String
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  sku         String?
+  name        String
+  category    String    @default("General")
+  quantity    Float     @default(1)
+  unitCost    Float     @default(0)
+  totalCost   Float     @default(0)
+  supplier    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([tenantId])
+  @@index([tenantId, workOrderId])
+}
+
+model MaintenanceRecord {
+  id                String           @id @default(uuid())
+  tenantId          String
+  tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vehicleId         String
+  vehicle           Vehicle          @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  planId            String?
+  plan              MaintenancePlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  workOrderId       String?
+  workOrder         WorkOrder?       @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
+  maintenanceType   MaintenanceType
+  title             String
+  description       String?
+  performedAt       DateTime         @default(now())
+  odometerAtService Int
+  laborCost         Float            @default(0)
+  partsCost         Float            @default(0)
+  totalCost         Float            @default(0)
+  performedBy       String
+  receiptUrl        String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([tenantId])
+  @@index([tenantId, vehicleId, performedAt])
+  @@index([tenantId, performedAt])
+}
+
+model FuelLog {
+  id                 String   @id @default(uuid())
+  tenantId           String
+  tenant             Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vehicleId          String
+  vehicle            Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  driverId           String?
+  driver             User?    @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  loggedAt           DateTime @default(now())
+  odometerKm         Int
+  previousOdometerKm Int?
+  distanceKm         Int      @default(0)
+  volumeUnits        Float
+  unitPrice          Float
+  totalCost          Float
+  kmPerUnit          Float?
+  isAnomalous        Boolean  @default(false)
+  anomalyReason      String?
+  stationName        String?
+  receiptUrl         String?
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([tenantId, vehicleId, loggedAt])
+  @@index([tenantId, isAnomalous])
+}
+
+model RevokedRefreshToken {
+  jti       String   @id
+  revokedAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  tenantId  String
+  userId    String
+  userEmail String
+  action    String
+  entity    String
+  entityId  String
+  metadata  Json?
+  ip        String?
+  timestamp DateTime @default(now())
+
+  @@index([tenantId])
+  @@index([tenantId, timestamp])
+}

@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --primary-color: #0f172a;
+    --secondary-color: #2563eb;
+    --primary-foreground: #ffffff;
+    --secondary-foreground: #ffffff;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #f8fafc;
+    color: #0f172a;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.btn-tenant-primary {
+  background-color: var(--primary-color);
+  color: var(--primary-foreground);
+  transition: filter 150ms ease, opacity 150ms ease;
+}
+
+.btn-tenant-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn-tenant-secondary {
+  background-color: var(--secondary-color);
+  color: var(--secondary-foreground);
+  transition: filter 150ms ease, opacity 150ms ease;
+}
+
+.btn-tenant-secondary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.input-tenant-focus:focus {
+  outline: none;
+  border-color: var(--secondary-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--secondary-color) 28%, transparent);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}

@@ -21,6 +21,7 @@ import type {
   MaintenanceRecord,
   MaintenanceType,
   PublicTenantBranding,
+  RestoreBackupStats,
   Role,
   SafeUser,
   SparePart,
@@ -37,6 +38,7 @@ import type { CreateVehicleDTO, UpdateOdometerDTO, UpdateVehicleDTO } from '../s
 import type { CompleteMaintenancePlanDTO, CreateMaintenancePlanDTO } from '../schemas/maintenance.schema.ts';
 import type { AddSparePartDTO, CreateWorkOrderDTO, UpdateWorkOrderDTO } from '../schemas/workOrder.schema.ts';
 import type { CreateFuelLogDTO } from '../schemas/fuel.schema.ts';
+import type { BackupDocumentDTO } from '../schemas/backup.schema.ts';
 
 let memoryDb: SeedDatabase | null = null;
 function getMemoryDb(): SeedDatabase {
@@ -2199,6 +2201,1047 @@ export class FleetRepository {
         auditLogs,
       },
     };
+  }
+
+  async restoreBackupData(params: {
+    scope: BackupScope;
+    targetTenantId: string | null;
+    actorRole: Role;
+    restoreBranding: boolean;
+    backup: BackupDocumentDTO;
+  }): Promise<RestoreBackupStats> {
+    const stats: RestoreBackupStats = {
+      tenantsRestored: 0,
+      usersImported: 0,
+      vehiclesImported: 0,
+      plansImported: 0,
+      maintsImported: 0,
+      workOrdersImported: 0,
+      sparePartsImported: 0,
+      fuelLogsImported: 0,
+    };
+
+    const parseOptionalDate = (val?: string | null): Date | null => {
+      if (!val) return null;
+      const dt = new Date(val);
+      return Number.isNaN(dt.getTime()) ? null : dt;
+    };
+
+    const parseDateOrNow = (val?: string | null): Date => parseOptionalDate(val) ?? new Date();
+
+    const { backup, scope, actorRole, restoreBranding } = params;
+    const isGlobalRestore = scope === 'global' && actorRole === 'super_admin';
+
+    if (scope === 'tenant' && !params.targetTenantId) {
+      throw new Error('TENANT_REQUIRED');
+    }
+
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      const targetIds = new Set<string>();
+
+      if (isGlobalRestore) {
+        for (const t of backup.data.tenants) {
+          const idx = db.tenants.findIndex((existing) => existing.id === t.id || existing.slug === t.slug);
+          const nowIso = new Date().toISOString();
+          if (idx >= 0) {
+            const cur = db.tenants[idx];
+            db.tenants[idx] = {
+              ...cur,
+              ...(restoreBranding
+                ? {
+                    brandName: t.brandName ?? cur.brandName,
+                    shortName: t.shortName ?? cur.shortName,
+                    logoUrl: t.logoUrl !== undefined ? t.logoUrl : cur.logoUrl,
+                    faviconUrl: t.faviconUrl !== undefined ? t.faviconUrl : cur.faviconUrl,
+                    primaryColor: t.primaryColor ?? cur.primaryColor,
+                    secondaryColor: t.secondaryColor ?? cur.secondaryColor,
+                    customDomain: t.customDomain !== undefined ? t.customDomain : cur.customDomain,
+                  }
+                : {}),
+              phone: t.phone !== undefined ? (t.phone || undefined) : cur.phone,
+              address: t.address !== undefined ? (t.address || undefined) : cur.address,
+              timezone: t.timezone ?? cur.timezone,
+              currency: t.currency ?? cur.currency,
+              distanceUnit: t.distanceUnit ?? cur.distanceUnit,
+              volumeUnit: t.volumeUnit ?? cur.volumeUnit,
+              plan: t.plan ?? cur.plan,
+              status: t.status ?? cur.status,
+              maxVehicles: t.maxVehicles ?? cur.maxVehicles,
+              maxDrivers: t.maxDrivers ?? cur.maxDrivers,
+              updatedAt: nowIso,
+            };
+            targetIds.add(cur.id);
+          } else {
+            db.tenants.push({
+              id: t.id,
+              slug: t.slug,
+              brandName: t.brandName || t.shortName || 'FleetCore OS',
+              shortName: t.shortName || t.slug.slice(0, 10).toUpperCase(),
+              logoUrl: t.logoUrl ?? null,
+              faviconUrl: t.faviconUrl ?? null,
+              primaryColor: t.primaryColor || '#0f172a',
+              secondaryColor: t.secondaryColor || '#2563eb',
+              customDomain: t.customDomain ?? null,
+              contactEmail: t.contactEmail || '',
+              phone: t.phone || undefined,
+              address: t.address || undefined,
+              timezone: t.timezone || 'America/Bogota',
+              currency: t.currency || 'USD',
+              distanceUnit: t.distanceUnit || 'km',
+              volumeUnit: t.volumeUnit || 'L',
+              plan: t.plan || 'pro',
+              status: t.status || 'ACTIVE',
+              trialEndsAt: t.trialEndsAt || new Date(Date.now() + 14 * 86_400_000).toISOString(),
+              maxVehicles: t.maxVehicles ?? 100,
+              maxDrivers: t.maxDrivers ?? 50,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            });
+            targetIds.add(t.id);
+          }
+          stats.tenantsRestored += 1;
+        }
+      } else if (params.targetTenantId) {
+        const idx = db.tenants.findIndex((existing) => existing.id === params.targetTenantId);
+        if (idx === -1) throw new Error('TENANT_NOT_FOUND');
+        targetIds.add(params.targetTenantId);
+        const sourceTenant = backup.tenant ?? backup.data.tenants[0] ?? null;
+        if (sourceTenant) {
+          const cur = db.tenants[idx];
+          db.tenants[idx] = {
+            ...cur,
+            ...(restoreBranding
+              ? {
+                  brandName: sourceTenant.brandName ?? cur.brandName,
+                  shortName: sourceTenant.shortName ?? cur.shortName,
+                  logoUrl: sourceTenant.logoUrl !== undefined ? sourceTenant.logoUrl : cur.logoUrl,
+                  faviconUrl: sourceTenant.faviconUrl !== undefined ? sourceTenant.faviconUrl : cur.faviconUrl,
+                  primaryColor: sourceTenant.primaryColor ?? cur.primaryColor,
+                  secondaryColor: sourceTenant.secondaryColor ?? cur.secondaryColor,
+                  customDomain: sourceTenant.customDomain !== undefined ? sourceTenant.customDomain : cur.customDomain,
+                }
+              : {}),
+            phone: sourceTenant.phone !== undefined ? (sourceTenant.phone || undefined) : cur.phone,
+            address: sourceTenant.address !== undefined ? (sourceTenant.address || undefined) : cur.address,
+            timezone: sourceTenant.timezone ?? cur.timezone,
+            currency: sourceTenant.currency ?? cur.currency,
+            distanceUnit: sourceTenant.distanceUnit ?? cur.distanceUnit,
+            volumeUnit: sourceTenant.volumeUnit ?? cur.volumeUnit,
+            updatedAt: new Date().toISOString(),
+          };
+          stats.tenantsRestored = 1;
+        }
+      }
+
+      const resolveTenant = (itemTenantId?: string | null): string | null => {
+        if (!isGlobalRestore) return params.targetTenantId;
+        if (itemTenantId && targetIds.has(itemTenantId)) return itemTenantId;
+        return null;
+      };
+
+      const userIdMap = new Map<string, string>();
+      for (const u of backup.data.users) {
+        const mappedTenantId = u.role === 'super_admin' && isGlobalRestore ? null : resolveTenant(u.tenantId);
+        if (!isGlobalRestore && u.role === 'super_admin') continue;
+        if (!isGlobalRestore && !mappedTenantId) continue;
+
+        const normalizedEmail = u.email.trim().toLowerCase();
+        const existingIdx = db.users.findIndex((cur) => cur.email.toLowerCase() === normalizedEmail);
+        if (existingIdx >= 0) {
+          const existing = db.users[existingIdx];
+          if (!isGlobalRestore && existing.tenantId !== mappedTenantId) {
+            continue;
+          }
+          db.users[existingIdx] = {
+            ...existing,
+            name: u.name,
+            role: existing.role === 'super_admin' ? existing.role : u.role,
+            phone: u.phone || undefined,
+            licenseNumber: u.licenseNumber || undefined,
+            specialty: u.specialty || undefined,
+            active: u.active,
+          };
+          userIdMap.set(u.id, existing.id);
+          stats.usersImported += 1;
+        } else {
+          const salt = generatePasswordSalt();
+          const randomInitPassword = crypto.randomBytes(24).toString('hex');
+          const idTaken = db.users.some((cur) => cur.id === u.id);
+          const nextId = idTaken ? `usr-${crypto.randomBytes(6).toString('hex')}` : u.id;
+          db.users.push({
+            id: nextId,
+            tenantId: mappedTenantId,
+            email: normalizedEmail,
+            role: u.role,
+            name: u.name,
+            phone: u.phone || undefined,
+            licenseNumber: u.licenseNumber || undefined,
+            specialty: u.specialty || undefined,
+            active: u.active,
+            mustChangePassword: true,
+            salt,
+            passwordHash: hashPassword(randomInitPassword, salt),
+            createdAt: new Date().toISOString(),
+          });
+          userIdMap.set(u.id, nextId);
+          stats.usersImported += 1;
+        }
+      }
+
+      const vehicleIdMap = new Map<string, string>();
+      for (const v of backup.data.vehicles) {
+        const tenantId = resolveTenant(v.tenantId);
+        if (!tenantId) continue;
+        const plateUpper = v.plate.trim().toUpperCase();
+        const vinUpper = v.vin.trim().toUpperCase();
+        const assignedDriverId = v.assignedDriverId ? (userIdMap.get(v.assignedDriverId) ?? null) : null;
+        const existingIdx = db.vehicles.findIndex(
+          (cur) => cur.tenantId === tenantId && (cur.id === v.id || cur.plate === plateUpper || cur.vin === vinUpper),
+        );
+        const nowIso = new Date().toISOString();
+        if (existingIdx >= 0) {
+          const cur = db.vehicles[existingIdx];
+          db.vehicles[existingIdx] = {
+            ...cur,
+            plate: plateUpper,
+            brand: v.brand,
+            model: v.model,
+            year: v.year,
+            vin: vinUpper,
+            fuelType: v.fuelType,
+            currentOdometer: v.currentOdometer,
+            baselineKmPerUnit: v.baselineKmPerUnit,
+            status: v.status,
+            assignedDriverId,
+            notes: v.notes ?? null,
+            updatedAt: nowIso,
+          };
+          vehicleIdMap.set(v.id, cur.id);
+        } else {
+          const idTaken = db.vehicles.some((cur) => cur.id === v.id);
+          const nextId = idTaken ? `veh-${crypto.randomBytes(6).toString('hex')}` : v.id;
+          db.vehicles.push({
+            id: nextId,
+            tenantId,
+            plate: plateUpper,
+            brand: v.brand,
+            model: v.model,
+            year: v.year,
+            vin: vinUpper,
+            fuelType: v.fuelType,
+            currentOdometer: v.currentOdometer,
+            baselineKmPerUnit: v.baselineKmPerUnit,
+            status: v.status,
+            assignedDriverId,
+            assignedDriverName: db.users.find((usr) => usr.id === assignedDriverId)?.name ?? null,
+            notes: v.notes ?? null,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+          vehicleIdMap.set(v.id, nextId);
+        }
+        stats.vehiclesImported += 1;
+      }
+
+      const planIdMap = new Map<string, string>();
+      for (const p of backup.data.maintenancePlans) {
+        const tenantId = resolveTenant(p.tenantId);
+        const vehicleId = vehicleIdMap.get(p.vehicleId);
+        if (!tenantId || !vehicleId) continue;
+        const nowIso = new Date().toISOString();
+        const existingIdx = db.maintenancePlans.findIndex((cur) => cur.tenantId === tenantId && cur.id === p.id);
+        if (existingIdx >= 0) {
+          const cur = db.maintenancePlans[existingIdx];
+          db.maintenancePlans[existingIdx] = {
+            ...cur,
+            vehicleId,
+            name: p.name,
+            description: p.description ?? null,
+            maintenanceType: p.maintenanceType,
+            intervalKm: p.intervalKm ?? null,
+            intervalDays: p.intervalDays ?? null,
+            warningThresholdKm: p.warningThresholdKm,
+            warningThresholdDays: p.warningThresholdDays,
+            lastPerformedKm: p.lastPerformedKm,
+            lastPerformedAt: p.lastPerformedAt || cur.lastPerformedAt,
+            nextDueKm: p.nextDueKm ?? null,
+            nextDueAt: p.nextDueAt ?? null,
+            notifyDriver: p.notifyDriver,
+            notifyAdmin: p.notifyAdmin,
+            lastAlertSentAt: p.lastAlertSentAt ?? null,
+            active: p.active,
+            updatedAt: nowIso,
+          };
+          planIdMap.set(p.id, cur.id);
+        } else {
+          const idTaken = db.maintenancePlans.some((cur) => cur.id === p.id);
+          const nextId = idTaken ? `plan-${crypto.randomBytes(6).toString('hex')}` : p.id;
+          db.maintenancePlans.push({
+            id: nextId,
+            tenantId,
+            vehicleId,
+            name: p.name,
+            description: p.description ?? null,
+            maintenanceType: p.maintenanceType,
+            intervalKm: p.intervalKm ?? null,
+            intervalDays: p.intervalDays ?? null,
+            warningThresholdKm: p.warningThresholdKm,
+            warningThresholdDays: p.warningThresholdDays,
+            lastPerformedKm: p.lastPerformedKm,
+            lastPerformedAt: p.lastPerformedAt || nowIso,
+            nextDueKm: p.nextDueKm ?? null,
+            nextDueAt: p.nextDueAt ?? null,
+            notifyDriver: p.notifyDriver,
+            notifyAdmin: p.notifyAdmin,
+            lastAlertSentAt: p.lastAlertSentAt ?? null,
+            active: p.active,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+          planIdMap.set(p.id, nextId);
+        }
+        stats.plansImported += 1;
+      }
+
+      const workOrderIdMap = new Map<string, string>();
+      for (const wo of backup.data.workOrders) {
+        const tenantId = resolveTenant(wo.tenantId);
+        const vehicleId = vehicleIdMap.get(wo.vehicleId);
+        if (!tenantId || !vehicleId) continue;
+        const reportedById = wo.reportedById ? (userIdMap.get(wo.reportedById) ?? null) : null;
+        const assignedMechanicId = wo.assignedMechanicId ? (userIdMap.get(wo.assignedMechanicId) ?? null) : null;
+        const nowIso = new Date().toISOString();
+        const existingIdx = db.workOrders.findIndex(
+          (cur) => cur.tenantId === tenantId && (cur.id === wo.id || cur.code === wo.code),
+        );
+        if (existingIdx >= 0) {
+          const cur = db.workOrders[existingIdx];
+          db.workOrders[existingIdx] = {
+            ...cur,
+            code: wo.code,
+            vehicleId,
+            reportedById,
+            assignedMechanicId,
+            externalWorkshop: wo.externalWorkshop ?? null,
+            title: wo.title,
+            failureDescription: wo.failureDescription,
+            maintenanceType: wo.maintenanceType,
+            priority: wo.priority,
+            status: wo.status,
+            odometerAtReport: wo.odometerAtReport,
+            laborCost: wo.laborCost,
+            partsCost: wo.partsCost,
+            totalCost: wo.totalCost,
+            evidenceUrls: wo.evidenceUrls,
+            resolutionNotes: wo.resolutionNotes ?? null,
+            startedAt: wo.startedAt ?? null,
+            completedAt: wo.completedAt ?? null,
+            updatedAt: nowIso,
+          };
+          workOrderIdMap.set(wo.id, cur.id);
+        } else {
+          const idTaken = db.workOrders.some((cur) => cur.id === wo.id);
+          const nextId = idTaken ? `wo-${crypto.randomBytes(6).toString('hex')}` : wo.id;
+          db.workOrders.push({
+            id: nextId,
+            tenantId,
+            code: wo.code,
+            vehicleId,
+            reportedById,
+            assignedMechanicId,
+            externalWorkshop: wo.externalWorkshop ?? null,
+            title: wo.title,
+            failureDescription: wo.failureDescription,
+            maintenanceType: wo.maintenanceType,
+            priority: wo.priority,
+            status: wo.status,
+            odometerAtReport: wo.odometerAtReport,
+            laborCost: wo.laborCost,
+            partsCost: wo.partsCost,
+            totalCost: wo.totalCost,
+            evidenceUrls: wo.evidenceUrls,
+            resolutionNotes: wo.resolutionNotes ?? null,
+            startedAt: wo.startedAt ?? null,
+            completedAt: wo.completedAt ?? null,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+          workOrderIdMap.set(wo.id, nextId);
+        }
+        stats.workOrdersImported += 1;
+      }
+
+      for (const sp of backup.data.spareParts) {
+        const tenantId = resolveTenant(sp.tenantId);
+        const workOrderId = workOrderIdMap.get(sp.workOrderId);
+        if (!tenantId || !workOrderId) continue;
+        const existingIdx = db.spareParts.findIndex((cur) => cur.tenantId === tenantId && cur.id === sp.id);
+        const nowIso = new Date().toISOString();
+        if (existingIdx >= 0) {
+          db.spareParts[existingIdx] = {
+            ...db.spareParts[existingIdx],
+            workOrderId,
+            sku: sp.sku ?? null,
+            name: sp.name,
+            category: sp.category,
+            quantity: sp.quantity,
+            unitCost: sp.unitCost,
+            totalCost: sp.totalCost,
+            supplier: sp.supplier ?? null,
+          };
+        } else {
+          const idTaken = db.spareParts.some((cur) => cur.id === sp.id);
+          db.spareParts.push({
+            id: idTaken ? `part-${crypto.randomBytes(6).toString('hex')}` : sp.id,
+            tenantId,
+            workOrderId,
+            sku: sp.sku ?? null,
+            name: sp.name,
+            category: sp.category,
+            quantity: sp.quantity,
+            unitCost: sp.unitCost,
+            totalCost: sp.totalCost,
+            supplier: sp.supplier ?? null,
+            createdAt: nowIso,
+          });
+        }
+        stats.sparePartsImported += 1;
+      }
+
+      for (const rec of backup.data.maintenanceRecords) {
+        const tenantId = resolveTenant(rec.tenantId);
+        const vehicleId = vehicleIdMap.get(rec.vehicleId);
+        if (!tenantId || !vehicleId) continue;
+        const planId = rec.planId ? (planIdMap.get(rec.planId) ?? null) : null;
+        const workOrderId = rec.workOrderId ? (workOrderIdMap.get(rec.workOrderId) ?? null) : null;
+        const existingIdx = db.maintenanceRecords.findIndex((cur) => cur.tenantId === tenantId && cur.id === rec.id);
+        const nowIso = new Date().toISOString();
+        if (existingIdx >= 0) {
+          db.maintenanceRecords[existingIdx] = {
+            ...db.maintenanceRecords[existingIdx],
+            vehicleId,
+            planId,
+            workOrderId,
+            maintenanceType: rec.maintenanceType,
+            title: rec.title,
+            description: rec.description ?? null,
+            performedAt: rec.performedAt || nowIso,
+            odometerAtService: rec.odometerAtService,
+            laborCost: rec.laborCost,
+            partsCost: rec.partsCost,
+            totalCost: rec.totalCost,
+            performedBy: rec.performedBy,
+            receiptUrl: rec.receiptUrl ?? null,
+          };
+        } else {
+          const idTaken = db.maintenanceRecords.some((cur) => cur.id === rec.id);
+          db.maintenanceRecords.push({
+            id: idTaken ? `rec-${crypto.randomBytes(6).toString('hex')}` : rec.id,
+            tenantId,
+            vehicleId,
+            planId,
+            workOrderId,
+            maintenanceType: rec.maintenanceType,
+            title: rec.title,
+            description: rec.description ?? null,
+            performedAt: rec.performedAt || nowIso,
+            odometerAtService: rec.odometerAtService,
+            laborCost: rec.laborCost,
+            partsCost: rec.partsCost,
+            totalCost: rec.totalCost,
+            performedBy: rec.performedBy,
+            receiptUrl: rec.receiptUrl ?? null,
+            createdAt: nowIso,
+          });
+        }
+        stats.maintsImported += 1;
+      }
+
+      for (const fl of backup.data.fuelLogs) {
+        const tenantId = resolveTenant(fl.tenantId);
+        const vehicleId = vehicleIdMap.get(fl.vehicleId);
+        if (!tenantId || !vehicleId) continue;
+        const driverId = fl.driverId ? (userIdMap.get(fl.driverId) ?? null) : null;
+        const existingIdx = db.fuelLogs.findIndex((cur) => cur.tenantId === tenantId && cur.id === fl.id);
+        const nowIso = new Date().toISOString();
+        if (existingIdx >= 0) {
+          db.fuelLogs[existingIdx] = {
+            ...db.fuelLogs[existingIdx],
+            vehicleId,
+            driverId,
+            loggedAt: fl.loggedAt || nowIso,
+            odometerKm: fl.odometerKm,
+            previousOdometerKm: fl.previousOdometerKm ?? null,
+            distanceKm: fl.distanceKm,
+            volumeUnits: fl.volumeUnits,
+            unitPrice: fl.unitPrice,
+            totalCost: fl.totalCost,
+            kmPerUnit: fl.kmPerUnit ?? null,
+            isAnomalous: fl.isAnomalous,
+            anomalyReason: fl.anomalyReason ?? null,
+            stationName: fl.stationName ?? null,
+            receiptUrl: fl.receiptUrl ?? null,
+            notes: fl.notes ?? null,
+          };
+        } else {
+          const idTaken = db.fuelLogs.some((cur) => cur.id === fl.id);
+          db.fuelLogs.push({
+            id: idTaken ? `fuel-${crypto.randomBytes(6).toString('hex')}` : fl.id,
+            tenantId,
+            vehicleId,
+            driverId,
+            loggedAt: fl.loggedAt || nowIso,
+            odometerKm: fl.odometerKm,
+            previousOdometerKm: fl.previousOdometerKm ?? null,
+            distanceKm: fl.distanceKm,
+            volumeUnits: fl.volumeUnits,
+            unitPrice: fl.unitPrice,
+            totalCost: fl.totalCost,
+            kmPerUnit: fl.kmPerUnit ?? null,
+            isAnomalous: fl.isAnomalous,
+            anomalyReason: fl.anomalyReason ?? null,
+            stationName: fl.stationName ?? null,
+            receiptUrl: fl.receiptUrl ?? null,
+            notes: fl.notes ?? null,
+            createdAt: nowIso,
+          });
+        }
+        stats.fuelLogsImported += 1;
+      }
+
+      return stats;
+    }
+
+    // ---------------- POSTGRESQL ATOMIC TRANSACTION ----------------
+    return prisma.$transaction(
+      async (tx) => {
+        const tenantIdMap = new Map<string, string>();
+
+        if (isGlobalRestore) {
+          for (const t of backup.data.tenants) {
+            const existingById = await tx.tenant.findUnique({ where: { id: t.id } });
+            const existingBySlug = await tx.tenant.findUnique({ where: { slug: t.slug } });
+            const existing = existingById ?? existingBySlug;
+            if (existing) {
+              await tx.tenant.update({
+                where: { id: existing.id },
+                data: {
+                  ...(restoreBranding
+                    ? {
+                        brandName: t.brandName ?? existing.brandName,
+                        shortName: t.shortName ?? existing.shortName,
+                        logoUrl: t.logoUrl !== undefined ? t.logoUrl : existing.logoUrl,
+                        faviconUrl: t.faviconUrl !== undefined ? t.faviconUrl : existing.faviconUrl,
+                        primaryColor: t.primaryColor ?? existing.primaryColor,
+                        secondaryColor: t.secondaryColor ?? existing.secondaryColor,
+                        customDomain: t.customDomain !== undefined ? t.customDomain : existing.customDomain,
+                      }
+                    : {}),
+                  ...(t.phone !== undefined ? { phone: t.phone || null } : {}),
+                  ...(t.address !== undefined ? { address: t.address || null } : {}),
+                  ...(t.timezone ? { timezone: t.timezone } : {}),
+                  ...(t.currency ? { currency: t.currency } : {}),
+                  ...(t.distanceUnit ? { distanceUnit: t.distanceUnit } : {}),
+                  ...(t.volumeUnit ? { volumeUnit: t.volumeUnit } : {}),
+                  ...(t.plan ? { plan: t.plan } : {}),
+                  ...(t.status ? { status: t.status } : {}),
+                  ...(typeof t.maxVehicles === 'number' ? { maxVehicles: t.maxVehicles } : {}),
+                  ...(typeof t.maxDrivers === 'number' ? { maxDrivers: t.maxDrivers } : {}),
+                },
+              });
+              tenantIdMap.set(t.id, existing.id);
+            } else {
+              const created = await tx.tenant.create({
+                data: {
+                  id: t.id,
+                  slug: t.slug,
+                  brandName: t.brandName || t.shortName || 'FleetCore OS',
+                  shortName: t.shortName || t.slug.slice(0, 10).toUpperCase(),
+                  logoUrl: t.logoUrl ?? null,
+                  faviconUrl: t.faviconUrl ?? null,
+                  primaryColor: t.primaryColor || '#0f172a',
+                  secondaryColor: t.secondaryColor || '#2563eb',
+                  customDomain: t.customDomain ?? null,
+                  contactEmail: t.contactEmail || '',
+                  phone: t.phone || null,
+                  address: t.address || null,
+                  timezone: t.timezone || 'America/Bogota',
+                  currency: t.currency || 'USD',
+                  distanceUnit: t.distanceUnit || 'km',
+                  volumeUnit: t.volumeUnit || 'L',
+                  plan: t.plan || 'pro',
+                  status: t.status || 'ACTIVE',
+                  trialEndsAt: parseOptionalDate(t.trialEndsAt) ?? new Date(Date.now() + 14 * 86_400_000),
+                  maxVehicles: t.maxVehicles ?? 100,
+                  maxDrivers: t.maxDrivers ?? 50,
+                },
+              });
+              tenantIdMap.set(t.id, created.id);
+            }
+            stats.tenantsRestored += 1;
+          }
+        } else if (params.targetTenantId) {
+          const targetRow = await tx.tenant.findUnique({ where: { id: params.targetTenantId } });
+          if (!targetRow) throw new Error('TENANT_NOT_FOUND');
+
+          const sourceTenant = backup.tenant ?? backup.data.tenants[0] ?? null;
+          if (sourceTenant) {
+            tenantIdMap.set(sourceTenant.id, targetRow.id);
+            await tx.tenant.update({
+              where: { id: targetRow.id },
+              data: {
+                ...(restoreBranding
+                  ? {
+                      brandName: sourceTenant.brandName ?? targetRow.brandName,
+                      shortName: sourceTenant.shortName ?? targetRow.shortName,
+                      logoUrl: sourceTenant.logoUrl !== undefined ? sourceTenant.logoUrl : targetRow.logoUrl,
+                      faviconUrl: sourceTenant.faviconUrl !== undefined ? sourceTenant.faviconUrl : targetRow.faviconUrl,
+                      primaryColor: sourceTenant.primaryColor ?? targetRow.primaryColor,
+                      secondaryColor: sourceTenant.secondaryColor ?? targetRow.secondaryColor,
+                      customDomain:
+                        sourceTenant.customDomain !== undefined ? sourceTenant.customDomain : targetRow.customDomain,
+                    }
+                  : {}),
+                ...(sourceTenant.phone !== undefined ? { phone: sourceTenant.phone || null } : {}),
+                ...(sourceTenant.address !== undefined ? { address: sourceTenant.address || null } : {}),
+                ...(sourceTenant.timezone ? { timezone: sourceTenant.timezone } : {}),
+                ...(sourceTenant.currency ? { currency: sourceTenant.currency } : {}),
+                ...(sourceTenant.distanceUnit ? { distanceUnit: sourceTenant.distanceUnit } : {}),
+                ...(sourceTenant.volumeUnit ? { volumeUnit: sourceTenant.volumeUnit } : {}),
+                // Solo super_admin puede restaurar plan, límites o estado comercial
+                ...(actorRole === 'super_admin'
+                  ? {
+                      ...(sourceTenant.plan ? { plan: sourceTenant.plan } : {}),
+                      ...(sourceTenant.status ? { status: sourceTenant.status } : {}),
+                      ...(typeof sourceTenant.maxVehicles === 'number'
+                        ? { maxVehicles: sourceTenant.maxVehicles }
+                        : {}),
+                      ...(typeof sourceTenant.maxDrivers === 'number'
+                        ? { maxDrivers: sourceTenant.maxDrivers }
+                        : {}),
+                    }
+                  : {}),
+              },
+            });
+            stats.tenantsRestored = 1;
+          }
+        }
+
+        const resolveTargetTenantId = (itemTenantId?: string | null): string | null => {
+          if (!isGlobalRestore) return params.targetTenantId;
+          if (!itemTenantId) return null;
+          return tenantIdMap.get(itemTenantId) ?? null;
+        };
+
+        // 1. Users (excluyendo elevación a super_admin en restores de tenant y protegiendo contraseñas activas)
+        const userIdMap = new Map<string, string>();
+        for (const u of backup.data.users) {
+          if (!isGlobalRestore && u.role === 'super_admin') continue;
+          const resolvedTenantId = u.role === 'super_admin' && isGlobalRestore ? null : resolveTargetTenantId(u.tenantId);
+          if (!isGlobalRestore && !resolvedTenantId) continue;
+
+          const normalizedEmail = u.email.trim().toLowerCase();
+          const existingByEmail = await tx.user.findFirst({
+            where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+          });
+
+          if (existingByEmail) {
+            if (!isGlobalRestore && existingByEmail.tenantId !== resolvedTenantId) {
+              continue;
+            }
+            await tx.user.update({
+              where: { id: existingByEmail.id },
+              data: {
+                name: u.name,
+                role: existingByEmail.role === 'super_admin' ? existingByEmail.role : u.role,
+                phone: u.phone || null,
+                licenseNumber: u.licenseNumber || null,
+                specialty: u.specialty || null,
+                active: u.active,
+              },
+            });
+            userIdMap.set(u.id, existingByEmail.id);
+            stats.usersImported += 1;
+            continue;
+          }
+
+          const existingById = await tx.user.findUnique({ where: { id: u.id }, select: { id: true } });
+          const targetUserId = existingById ? `usr-${crypto.randomBytes(6).toString('hex')}` : u.id;
+          const salt = generatePasswordSalt();
+          const randomInitPassword = crypto.randomBytes(24).toString('hex');
+
+          const created = await tx.user.create({
+            data: {
+              id: targetUserId,
+              tenantId: resolvedTenantId,
+              email: normalizedEmail,
+              passwordHash: hashPassword(randomInitPassword, salt),
+              salt,
+              mustChangePassword: true,
+              role: u.role,
+              name: u.name,
+              phone: u.phone || null,
+              licenseNumber: u.licenseNumber || null,
+              specialty: u.specialty || null,
+              active: u.active,
+            },
+          });
+          userIdMap.set(u.id, created.id);
+          stats.usersImported += 1;
+        }
+
+        // 2. Vehicles (con remapeo seguro de IDs si otro tenant ya usa ese ID)
+        const vehicleIdMap = new Map<string, string>();
+        for (const v of backup.data.vehicles) {
+          const tenantId = resolveTargetTenantId(v.tenantId);
+          if (!tenantId) continue;
+
+          const plateUpper = v.plate.trim().toUpperCase();
+          const vinUpper = v.vin.trim().toUpperCase();
+          const assignedDriverId = v.assignedDriverId ? (userIdMap.get(v.assignedDriverId) ?? null) : null;
+
+          const existingById = await tx.vehicle.findUnique({ where: { id: v.id } });
+          const existingByUnique = await tx.vehicle.findFirst({
+            where: {
+              tenantId,
+              OR: [{ plate: plateUpper }, { vin: vinUpper }],
+            },
+          });
+
+          const sameTenantMatch =
+            existingByUnique ?? (existingById && existingById.tenantId === tenantId ? existingById : null);
+
+          if (sameTenantMatch) {
+            const updated = await tx.vehicle.update({
+              where: { id: sameTenantMatch.id },
+              data: {
+                plate: plateUpper,
+                brand: v.brand,
+                model: v.model,
+                year: v.year,
+                vin: vinUpper,
+                fuelType: v.fuelType,
+                currentOdometer: v.currentOdometer,
+                baselineKmPerUnit: v.baselineKmPerUnit,
+                status: v.status,
+                assignedDriverId,
+                notes: v.notes ?? null,
+              },
+            });
+            vehicleIdMap.set(v.id, updated.id);
+          } else {
+            const nextVehicleId = existingById ? `veh-${crypto.randomBytes(6).toString('hex')}` : v.id;
+            const created = await tx.vehicle.create({
+              data: {
+                id: nextVehicleId,
+                tenantId,
+                plate: plateUpper,
+                brand: v.brand,
+                model: v.model,
+                year: v.year,
+                vin: vinUpper,
+                fuelType: v.fuelType,
+                currentOdometer: v.currentOdometer,
+                baselineKmPerUnit: v.baselineKmPerUnit,
+                status: v.status,
+                assignedDriverId,
+                notes: v.notes ?? null,
+              },
+            });
+            vehicleIdMap.set(v.id, created.id);
+          }
+          stats.vehiclesImported += 1;
+        }
+
+        // 3. Maintenance Plans
+        const planIdMap = new Map<string, string>();
+        for (const p of backup.data.maintenancePlans) {
+          const tenantId = resolveTargetTenantId(p.tenantId);
+          const vehicleId = vehicleIdMap.get(p.vehicleId);
+          if (!tenantId || !vehicleId) continue;
+
+          const existingById = await tx.maintenancePlan.findUnique({ where: { id: p.id } });
+          if (existingById && existingById.tenantId === tenantId) {
+            const updated = await tx.maintenancePlan.update({
+              where: { id: existingById.id },
+              data: {
+                vehicleId,
+                name: p.name,
+                description: p.description ?? null,
+                maintenanceType: p.maintenanceType,
+                intervalKm: p.intervalKm ?? null,
+                intervalDays: p.intervalDays ?? null,
+                warningThresholdKm: p.warningThresholdKm,
+                warningThresholdDays: p.warningThresholdDays,
+                lastPerformedKm: p.lastPerformedKm,
+                lastPerformedAt: parseDateOrNow(p.lastPerformedAt),
+                nextDueKm: p.nextDueKm ?? null,
+                nextDueAt: parseOptionalDate(p.nextDueAt),
+                notifyDriver: p.notifyDriver,
+                notifyAdmin: p.notifyAdmin,
+                lastAlertSentAt: parseOptionalDate(p.lastAlertSentAt),
+                active: p.active,
+              },
+            });
+            planIdMap.set(p.id, updated.id);
+          } else {
+            const nextPlanId = existingById ? `plan-${crypto.randomBytes(6).toString('hex')}` : p.id;
+            const created = await tx.maintenancePlan.create({
+              data: {
+                id: nextPlanId,
+                tenantId,
+                vehicleId,
+                name: p.name,
+                description: p.description ?? null,
+                maintenanceType: p.maintenanceType,
+                intervalKm: p.intervalKm ?? null,
+                intervalDays: p.intervalDays ?? null,
+                warningThresholdKm: p.warningThresholdKm,
+                warningThresholdDays: p.warningThresholdDays,
+                lastPerformedKm: p.lastPerformedKm,
+                lastPerformedAt: parseDateOrNow(p.lastPerformedAt),
+                nextDueKm: p.nextDueKm ?? null,
+                nextDueAt: parseOptionalDate(p.nextDueAt),
+                notifyDriver: p.notifyDriver,
+                notifyAdmin: p.notifyAdmin,
+                lastAlertSentAt: parseOptionalDate(p.lastAlertSentAt),
+                active: p.active,
+              },
+            });
+            planIdMap.set(p.id, created.id);
+          }
+          stats.plansImported += 1;
+        }
+
+        // 4. Work Orders
+        const workOrderIdMap = new Map<string, string>();
+        for (const wo of backup.data.workOrders) {
+          const tenantId = resolveTargetTenantId(wo.tenantId);
+          const vehicleId = vehicleIdMap.get(wo.vehicleId);
+          if (!tenantId || !vehicleId) continue;
+
+          const reportedById = wo.reportedById ? (userIdMap.get(wo.reportedById) ?? null) : null;
+          const assignedMechanicId = wo.assignedMechanicId ? (userIdMap.get(wo.assignedMechanicId) ?? null) : null;
+
+          const existingById = await tx.workOrder.findUnique({ where: { id: wo.id } });
+          const existingByCode = await tx.workOrder.findUnique({
+            where: { tenantId_code: { tenantId, code: wo.code } },
+          });
+          const sameTenantMatch =
+            existingByCode ?? (existingById && existingById.tenantId === tenantId ? existingById : null);
+
+          if (sameTenantMatch) {
+            const updated = await tx.workOrder.update({
+              where: { id: sameTenantMatch.id },
+              data: {
+                code: wo.code,
+                vehicleId,
+                reportedById,
+                assignedMechanicId,
+                externalWorkshop: wo.externalWorkshop ?? null,
+                title: wo.title,
+                failureDescription: wo.failureDescription,
+                maintenanceType: wo.maintenanceType,
+                priority: wo.priority,
+                status: wo.status,
+                odometerAtReport: wo.odometerAtReport,
+                laborCost: wo.laborCost,
+                partsCost: wo.partsCost,
+                totalCost: wo.totalCost,
+                evidenceUrls: wo.evidenceUrls,
+                resolutionNotes: wo.resolutionNotes ?? null,
+                startedAt: parseOptionalDate(wo.startedAt),
+                completedAt: parseOptionalDate(wo.completedAt),
+              },
+            });
+            workOrderIdMap.set(wo.id, updated.id);
+          } else {
+            const nextWorkOrderId = existingById ? `wo-${crypto.randomBytes(6).toString('hex')}` : wo.id;
+            const created = await tx.workOrder.create({
+              data: {
+                id: nextWorkOrderId,
+                tenantId,
+                code: wo.code,
+                vehicleId,
+                reportedById,
+                assignedMechanicId,
+                externalWorkshop: wo.externalWorkshop ?? null,
+                title: wo.title,
+                failureDescription: wo.failureDescription,
+                maintenanceType: wo.maintenanceType,
+                priority: wo.priority,
+                status: wo.status,
+                odometerAtReport: wo.odometerAtReport,
+                laborCost: wo.laborCost,
+                partsCost: wo.partsCost,
+                totalCost: wo.totalCost,
+                evidenceUrls: wo.evidenceUrls,
+                resolutionNotes: wo.resolutionNotes ?? null,
+                startedAt: parseOptionalDate(wo.startedAt),
+                completedAt: parseOptionalDate(wo.completedAt),
+              },
+            });
+            workOrderIdMap.set(wo.id, created.id);
+          }
+          stats.workOrdersImported += 1;
+        }
+
+        // 5. Spare Parts
+        for (const sp of backup.data.spareParts) {
+          const tenantId = resolveTargetTenantId(sp.tenantId);
+          const workOrderId = workOrderIdMap.get(sp.workOrderId);
+          if (!tenantId || !workOrderId) continue;
+
+          const existingById = await tx.sparePart.findUnique({ where: { id: sp.id } });
+          if (existingById && existingById.tenantId === tenantId) {
+            await tx.sparePart.update({
+              where: { id: existingById.id },
+              data: {
+                workOrderId,
+                sku: sp.sku ?? null,
+                name: sp.name,
+                category: sp.category,
+                quantity: sp.quantity,
+                unitCost: sp.unitCost,
+                totalCost: sp.totalCost,
+                supplier: sp.supplier ?? null,
+              },
+            });
+          } else {
+            const nextPartId = existingById ? `part-${crypto.randomBytes(6).toString('hex')}` : sp.id;
+            await tx.sparePart.create({
+              data: {
+                id: nextPartId,
+                tenantId,
+                workOrderId,
+                sku: sp.sku ?? null,
+                name: sp.name,
+                category: sp.category,
+                quantity: sp.quantity,
+                unitCost: sp.unitCost,
+                totalCost: sp.totalCost,
+                supplier: sp.supplier ?? null,
+              },
+            });
+          }
+          stats.sparePartsImported += 1;
+        }
+
+        // 6. Maintenance Records
+        for (const rec of backup.data.maintenanceRecords) {
+          const tenantId = resolveTargetTenantId(rec.tenantId);
+          const vehicleId = vehicleIdMap.get(rec.vehicleId);
+          if (!tenantId || !vehicleId) continue;
+
+          const planId = rec.planId ? (planIdMap.get(rec.planId) ?? null) : null;
+          const workOrderId = rec.workOrderId ? (workOrderIdMap.get(rec.workOrderId) ?? null) : null;
+
+          const existingById = await tx.maintenanceRecord.findUnique({ where: { id: rec.id } });
+          if (existingById && existingById.tenantId === tenantId) {
+            await tx.maintenanceRecord.update({
+              where: { id: existingById.id },
+              data: {
+                vehicleId,
+                planId,
+                workOrderId,
+                maintenanceType: rec.maintenanceType,
+                title: rec.title,
+                description: rec.description ?? null,
+                performedAt: parseDateOrNow(rec.performedAt),
+                odometerAtService: rec.odometerAtService,
+                laborCost: rec.laborCost,
+                partsCost: rec.partsCost,
+                totalCost: rec.totalCost,
+                performedBy: rec.performedBy,
+                receiptUrl: rec.receiptUrl ?? null,
+              },
+            });
+          } else {
+            const nextRecId = existingById ? `rec-${crypto.randomBytes(6).toString('hex')}` : rec.id;
+            await tx.maintenanceRecord.create({
+              data: {
+                id: nextRecId,
+                tenantId,
+                vehicleId,
+                planId,
+                workOrderId,
+                maintenanceType: rec.maintenanceType,
+                title: rec.title,
+                description: rec.description ?? null,
+                performedAt: parseDateOrNow(rec.performedAt),
+                odometerAtService: rec.odometerAtService,
+                laborCost: rec.laborCost,
+                partsCost: rec.partsCost,
+                totalCost: rec.totalCost,
+                performedBy: rec.performedBy,
+                receiptUrl: rec.receiptUrl ?? null,
+              },
+            });
+          }
+          stats.maintsImported += 1;
+        }
+
+        // 7. Fuel Logs
+        for (const fl of backup.data.fuelLogs) {
+          const tenantId = resolveTargetTenantId(fl.tenantId);
+          const vehicleId = vehicleIdMap.get(fl.vehicleId);
+          if (!tenantId || !vehicleId) continue;
+
+          const driverId = fl.driverId ? (userIdMap.get(fl.driverId) ?? null) : null;
+          const existingById = await tx.fuelLog.findUnique({ where: { id: fl.id } });
+          if (existingById && existingById.tenantId === tenantId) {
+            await tx.fuelLog.update({
+              where: { id: existingById.id },
+              data: {
+                vehicleId,
+                driverId,
+                loggedAt: parseDateOrNow(fl.loggedAt),
+                odometerKm: fl.odometerKm,
+                previousOdometerKm: fl.previousOdometerKm ?? null,
+                distanceKm: fl.distanceKm,
+                volumeUnits: fl.volumeUnits,
+                unitPrice: fl.unitPrice,
+                totalCost: fl.totalCost,
+                kmPerUnit: fl.kmPerUnit ?? null,
+                isAnomalous: fl.isAnomalous,
+                anomalyReason: fl.anomalyReason ?? null,
+                stationName: fl.stationName ?? null,
+                receiptUrl: fl.receiptUrl ?? null,
+                notes: fl.notes ?? null,
+              },
+            });
+          } else {
+            const nextFuelId = existingById ? `fuel-${crypto.randomBytes(6).toString('hex')}` : fl.id;
+            await tx.fuelLog.create({
+              data: {
+                id: nextFuelId,
+                tenantId,
+                vehicleId,
+                driverId,
+                loggedAt: parseDateOrNow(fl.loggedAt),
+                odometerKm: fl.odometerKm,
+                previousOdometerKm: fl.previousOdometerKm ?? null,
+                distanceKm: fl.distanceKm,
+                volumeUnits: fl.volumeUnits,
+                unitPrice: fl.unitPrice,
+                totalCost: fl.totalCost,
+                kmPerUnit: fl.kmPerUnit ?? null,
+                isAnomalous: fl.isAnomalous,
+                anomalyReason: fl.anomalyReason ?? null,
+                stationName: fl.stationName ?? null,
+                receiptUrl: fl.receiptUrl ?? null,
+                notes: fl.notes ?? null,
+              },
+            });
+          }
+          stats.fuelLogsImported += 1;
+        }
+
+        return stats;
+      },
+      { maxWait: 10_000, timeout: 60_000 },
+    );
   }
 }
 

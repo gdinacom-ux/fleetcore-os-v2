@@ -341,3 +341,22 @@ export interface BackupExportPayload {
   };
 }
 
+export interface RestoreBackupStats {
+  tenantsRestored: number;
+  usersImported: number;
+  vehiclesImported: number;
+  plansImported: number;
+  maintsImported: number;
+  workOrdersImported: number;
+  sparePartsImported: number;
+  fuelLogsImported: number;
+}
+
+export interface RestoreBackupResult {
+  scope: BackupScope;
+  tenantId: string | null;
+  restoredAt: string;
+  stats: RestoreBackupStats;
+}
+
+

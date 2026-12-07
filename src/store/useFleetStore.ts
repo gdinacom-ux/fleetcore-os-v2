@@ -4,6 +4,7 @@ import type {
   FuelLog,
   MaintenancePlanWithStatus,
   MaintenanceRecord,
+  RestoreBackupResult,
   SafeUser,
   Tenant,
   TenantStatus,
@@ -112,6 +113,11 @@ interface FleetState {
     tenantId?: string;
     scope?: 'tenant' | 'global';
   }) => Promise<{ filename: string; sizeBytes: number }>;
+  restoreDatabaseBackup: (payload: {
+    backup: unknown;
+    targetTenantId?: string;
+    restoreBranding?: boolean;
+  }) => Promise<RestoreBackupResult>;
 }
 
 export const useFleetStore = create<FleetState>((set, get) => ({
@@ -423,5 +429,31 @@ export const useFleetStore = create<FleetState>((set, get) => ({
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 
     return { filename, sizeBytes: blob.size };
+  },
+
+  restoreDatabaseBackup: async (payload) => {
+    const result = await get().apiRequest<RestoreBackupResult>('/api/v1/tenant/restore', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    const currentUser = get().user;
+    if (currentUser?.role === 'super_admin') {
+      await get().fetchTenants();
+      if (get().tenant) {
+        const matched = get().platformTenants.find((t) => t.id === get().tenant?.id);
+        if (matched) set({ tenant: matched });
+      }
+    } else {
+      try {
+        const me = await get().apiRequest<{ user: SafeUser; tenant: Tenant | null }>('/api/auth/me');
+        set({ user: me.user, tenant: me.tenant });
+      } catch {
+        // Ignore if /api/auth/me refresh fails
+      }
+      await get().refreshWorkspaceData();
+    }
+
+    return result;
   },
 }));

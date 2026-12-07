@@ -15,6 +15,7 @@ import {
   LogOut,
   Palette,
   Plus,
+  RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/fleet/BrandLogo';
 import { BrandingSettingsView } from '../components/fleet/BrandingSettingsView';
+import { RestoreBackupSection } from '../components/fleet/RestoreBackupSection';
 import { daysUntil, fileToDataUrl, formatShortDate } from '../lib/formatters';
 import { type TenantWithCounts, useFleetStore } from '../store/useFleetStore';
 import type { TenantStatus } from '../types/fleet';
@@ -87,6 +89,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({ initialTab
   const [tab, setTab] = useState<'tenants' | 'branding'>(initialTab);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [backupTarget, setBackupTarget] = useState<string | null>(null);
+  const [restoreModalTenant, setRestoreModalTenant] = useState<TenantWithCounts | null | undefined>(undefined);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Filters
@@ -544,6 +547,15 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({ initialTab
                         <span>Respaldar Plataforma</span>
                       </>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRestoreModalTenant(null)}
+                    title="Restaurar respaldo JSON de plataforma o empresa"
+                    className="px-3.5 py-2 text-xs font-semibold bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-900 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Restaurar JSON</span>
                   </button>
                   <button
                     type="button"
@@ -1151,6 +1163,50 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({ initialTab
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Restore Backup Modal */}
+      {restoreModalTenant !== undefined ? (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center">
+                  <RotateCcw className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-display text-sm font-bold text-slate-900">
+                    Restaurar Respaldo de Seguridad (JSON)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Importación segura para plataforma o empresa individual
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRestoreModalTenant(undefined)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 max-h-[80vh] overflow-y-auto">
+              <RestoreBackupSection
+                compactModal
+                targetTenant={restoreModalTenant}
+                isSuperAdmin={true}
+                onSuccess={(_result, message) => {
+                  setBanner({ type: 'success', text: message });
+                }}
+                onError={(message) => {
+                  setBanner({ type: 'error', text: message });
+                }}
+                onCloseModal={() => setRestoreModalTenant(undefined)}
+              />
+            </div>
           </div>
         </div>
       ) : null}

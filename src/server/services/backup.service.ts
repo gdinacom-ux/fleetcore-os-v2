@@ -1,5 +1,6 @@
 import { fleetRepo } from '../repositories/fleet.repository.ts';
-import type { BackupExportPayload, BackupScope } from '../../types/fleet.ts';
+import type { BackupExportPayload, BackupScope, RestoreBackupResult } from '../../types/fleet.ts';
+import type { RestoreBackupRequestDTO } from '../schemas/backup.schema.ts';
 import type { StoredUserRecord } from './auth.service.ts';
 
 function sanitizeFileSlug(raw: string): string {
@@ -96,4 +97,77 @@ export async function generateBackupExport(params: {
   };
 
   return { filename, payload };
+}
+
+export async function restoreBackupFromPayload(params: {
+  actor: StoredUserRecord;
+  payload: RestoreBackupRequestDTO;
+  queryTenantId?: string;
+}): Promise<RestoreBackupResult> {
+  const { actor, payload, queryTenantId } = params;
+  const { backup, targetTenantId: bodyTargetTenantId, restoreBranding } = payload;
+
+  let scope: BackupScope;
+  let targetTenantId: string | null = null;
+
+  if (actor.role === 'tenant_admin') {
+    if (!actor.tenantId) {
+      throw new Error('TENANT_REQUIRED');
+    }
+    if (backup.scope === 'global') {
+      throw new Error('FORBIDDEN_GLOBAL_SCOPE');
+    }
+    if (
+      (bodyTargetTenantId && bodyTargetTenantId !== actor.tenantId) ||
+      (queryTenantId && queryTenantId !== actor.tenantId)
+    ) {
+      throw new Error('FORBIDDEN_TENANT_SCOPE');
+    }
+    if (backup.tenant?.id && backup.tenant.id !== actor.tenantId) {
+      throw new Error('TENANT_MISMATCH');
+    }
+    if (
+      backup.data.tenants.length > 1 ||
+      (backup.data.tenants.length === 1 && backup.data.tenants[0].id !== actor.tenantId)
+    ) {
+      throw new Error('TENANT_MISMATCH');
+    }
+
+    scope = 'tenant';
+    targetTenantId = actor.tenantId;
+  } else if (actor.role === 'super_admin') {
+    const resolvedTarget =
+      bodyTargetTenantId ||
+      queryTenantId ||
+      (backup.scope === 'tenant'
+        ? backup.tenant?.id || backup.data.tenants[0]?.id || null
+        : null);
+
+    if (resolvedTarget) {
+      scope = 'tenant';
+      targetTenantId = resolvedTarget;
+    } else if (backup.scope === 'global') {
+      scope = 'global';
+      targetTenantId = null;
+    } else {
+      throw new Error('TENANT_REQUIRED');
+    }
+  } else {
+    throw new Error('FORBIDDEN_ROLE');
+  }
+
+  const stats = await fleetRepo.restoreBackupData({
+    scope,
+    targetTenantId,
+    actorRole: actor.role,
+    restoreBranding: restoreBranding ?? true,
+    backup,
+  });
+
+  return {
+    scope,
+    tenantId: targetTenantId,
+    restoredAt: new Date().toISOString(),
+    stats,
+  };
 }

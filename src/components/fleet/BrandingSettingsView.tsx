@@ -18,6 +18,7 @@ import { getAccessibleForeground, useTenantTheme } from '../../hooks/useTenantTh
 import { fileToDataUrl } from '../../lib/formatters';
 import { useFleetStore } from '../../store/useFleetStore';
 import { BrandLogo } from './BrandLogo';
+import { RestoreBackupSection } from './RestoreBackupSection';
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 const ALLOWED_MIME_TYPES = new Set([
@@ -675,6 +676,20 @@ export const BrandingSettingsView: React.FC = () => {
               ) : null}
             </div>
           </div>
+
+          <RestoreBackupSection
+            targetTenant={activeTargetTenant}
+            isSuperAdmin={isSuperAdmin}
+            primaryColor={primaryColor}
+            primaryFg={previewPrimaryFg}
+            onSuccess={(_result, message) => {
+              void refreshPublicTenants();
+              setFeedback({ type: 'ok', text: message });
+            }}
+            onError={(message) => {
+              setFeedback({ type: 'err', text: message });
+            }}
+          />
         </div>
       </div>
     </div>

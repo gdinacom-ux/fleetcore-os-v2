@@ -118,6 +118,13 @@ interface FleetState {
     targetTenantId?: string;
     restoreBranding?: boolean;
   }) => Promise<RestoreBackupResult>;
+  resetUserPassword: (userId: string) => Promise<{
+    userId: string;
+    email: string;
+    temporaryPassword: string;
+    mustChangePassword: boolean;
+  }>;
+  changeMyPassword: (payload: { currentPassword: string; newPassword: string }) => Promise<SafeUser>;
 }
 
 export const useFleetStore = create<FleetState>((set, get) => ({
@@ -161,7 +168,7 @@ export const useFleetStore = create<FleetState>((set, get) => ({
   login: async (email, password) => {
     set({ loadingAuth: true, authError: null });
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch('/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
@@ -181,14 +188,16 @@ export const useFleetStore = create<FleetState>((set, get) => ({
         authError: null,
       });
 
-      try {
-        if (json.data.user.role === 'super_admin') {
-          await get().fetchTenants();
-        } else {
-          await get().refreshWorkspaceData();
+      if (!json.data.user.mustChangePassword) {
+        try {
+          if (json.data.user.role === 'super_admin') {
+            await get().fetchTenants();
+          } else {
+            await get().refreshWorkspaceData();
+          }
+        } catch (hydrateErr) {
+          console.warn('[FleetCore] Error cargando datos iniciales tras login:', hydrateErr);
         }
-      } catch (hydrateErr) {
-        console.warn('[FleetCore] Error cargando datos iniciales tras login:', hydrateErr);
       }
       return true;
     } catch (err) {
@@ -455,5 +464,48 @@ export const useFleetStore = create<FleetState>((set, get) => ({
     }
 
     return result;
+  },
+
+  resetUserPassword: async (userId) => {
+    const data = await get().apiRequest<{
+      userId: string;
+      email: string;
+      temporaryPassword: string;
+      mustChangePassword: boolean;
+    }>(`/api/v1/users/${encodeURIComponent(userId)}/reset-password`, {
+      method: 'POST',
+    });
+
+    set((state) => ({
+      teamUsers: state.teamUsers.map((u) =>
+        u.id === userId ? { ...u, mustChangePassword: true } : u,
+      ),
+    }));
+
+    return data;
+  },
+
+  changeMyPassword: async (payload) => {
+    const data = await get().apiRequest<{ accessToken: string; user: SafeUser }>('/api/v1/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    set({
+      accessToken: data.accessToken,
+      user: data.user,
+    });
+
+    try {
+      if (data.user.role === 'super_admin') {
+        await get().fetchTenants();
+      } else {
+        await get().refreshWorkspaceData();
+      }
+    } catch (hydrateErr) {
+      console.warn('[FleetCore] Error cargando datos tras cambio de contraseña:', hydrateErr);
+    }
+
+    return data.user;
   },
 }));

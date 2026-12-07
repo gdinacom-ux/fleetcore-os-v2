@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   ImagePlus,
+  Key,
   KeyRound,
   Loader2,
   LogIn,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/fleet/BrandLogo';
 import { BrandingSettingsView } from '../components/fleet/BrandingSettingsView';
+import { ResetPasswordModal, type ResetPasswordTarget } from '../components/fleet/ResetPasswordModal';
 import { RestoreBackupSection } from '../components/fleet/RestoreBackupSection';
 import { daysUntil, fileToDataUrl, formatShortDate } from '../lib/formatters';
 import { type TenantWithCounts, useFleetStore } from '../store/useFleetStore';
@@ -90,6 +92,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({ initialTab
   const [busyId, setBusyId] = useState<string | null>(null);
   const [backupTarget, setBackupTarget] = useState<string | null>(null);
   const [restoreModalTenant, setRestoreModalTenant] = useState<TenantWithCounts | null | undefined>(undefined);
+  const [resetPasswordTarget, setResetPasswordTarget] = useState<ResetPasswordTarget | null>(null);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Filters
@@ -678,6 +681,25 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({ initialTab
                                   <SlidersHorizontal className="w-3.5 h-3.5" />
                                   <span>Límites</span>
                                 </button>
+                                {t.primaryAdmin ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      setResetPasswordTarget({
+                                        id: t.primaryAdmin!.id,
+                                        name: t.primaryAdmin!.name,
+                                        email: t.primaryAdmin!.email,
+                                        roleLabel: `Admin de ${t.brandName}`,
+                                      })
+                                    }
+                                    title={`Restablecer contraseña de ${t.primaryAdmin.email}`}
+                                    className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-md inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                                  >
+                                    <Key className="w-3.5 h-3.5 text-amber-600" />
+                                    <span>Clave</span>
+                                  </button>
+                                ) : null}
                                 <button
                                   type="button"
                                   disabled={isBusy}
@@ -1210,6 +1232,17 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({ initialTab
           </div>
         </div>
       ) : null}
+
+      <ResetPasswordModal
+        target={resetPasswordTarget}
+        onClose={() => setResetPasswordTarget(null)}
+        onResetSuccess={(result) => {
+          setBanner({
+            type: 'success',
+            text: `Contraseña temporal generada para ${result.email}. Deberá cambiarla en su próximo ingreso.`,
+          });
+        }}
+      />
     </div>
   );
 };

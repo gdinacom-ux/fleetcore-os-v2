@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { CheckCircle2, Key, Plus, X } from 'lucide-react';
 import { useFleetStore } from '../../store/useFleetStore';
+import { ResetPasswordModal, type ResetPasswordTarget } from './ResetPasswordModal';
 
 const ROLE_LABELS: Record<string, string> = {
   tenant_admin: 'Administrador',
@@ -9,10 +10,13 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 export const TeamManagementView: React.FC = () => {
-  const { teamUsers, apiRequest, refreshWorkspaceData } = useFleetStore();
+  const { user, teamUsers, apiRequest, refreshWorkspaceData } = useFleetStore();
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<ResetPasswordTarget | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const canResetPasswords = user?.role === 'tenant_admin' || user?.role === 'super_admin';
   const [form, setForm] = useState({
     name: '',
     email: '',
@@ -63,6 +67,22 @@ export const TeamManagementView: React.FC = () => {
         </button>
       </div>
 
+      {statusNotice ? (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{statusNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ) : null}
+
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -73,18 +93,46 @@ export const TeamManagementView: React.FC = () => {
                 <th className="text-left py-3 px-4">Rol RBAC</th>
                 <th className="text-left py-3 px-4">Licencia / Especialidad</th>
                 <th className="text-left py-3 px-4">Teléfono</th>
+                {canResetPasswords ? <th className="text-right py-3 px-4">Acciones</th> : null}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {teamUsers.map((u) => (
                 <tr key={u.id} className="hover:bg-slate-50/70">
-                  <td className="py-3 px-4 font-medium text-slate-900">{u.name}</td>
+                  <td className="py-3 px-4 font-medium text-slate-900">
+                    <div>{u.name}</div>
+                    {u.mustChangePassword ? (
+                      <div className="text-[11px] font-medium text-amber-700 mt-0.5">
+                        Cambio de clave pendiente
+                      </div>
+                    ) : null}
+                  </td>
                   <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600">{u.email}</td>
                   <td className="py-3 px-4 text-xs font-semibold text-slate-800">{ROLE_LABELS[u.role] || u.role}</td>
                   <td className="py-3 px-4 text-xs text-slate-600">
                     {u.licenseNumber || u.specialty || '—'}
                   </td>
                   <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600">{u.phone || '—'}</td>
+                  {canResetPasswords ? (
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setResetTarget({
+                            id: u.id,
+                            name: u.name,
+                            email: u.email,
+                            roleLabel: ROLE_LABELS[u.role] || u.role,
+                          })
+                        }
+                        title={`Restablecer contraseña de ${u.name}`}
+                        className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <Key className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Restablecer Contraseña</span>
+                      </button>
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
@@ -195,6 +243,16 @@ export const TeamManagementView: React.FC = () => {
           </div>
         </div>
       ) : null}
+
+      <ResetPasswordModal
+        target={resetTarget}
+        onClose={() => setResetTarget(null)}
+        onResetSuccess={(result) => {
+          setStatusNotice(
+            `Se generó una contraseña temporal para ${result.email}. Deberá cambiarla al iniciar sesión.`,
+          );
+        }}
+      />
     </div>
   );
 };

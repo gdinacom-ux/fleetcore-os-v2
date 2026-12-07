@@ -248,6 +248,98 @@ export class FleetRepository {
     };
   }
 
+  async resetUserPassword(userId: string, temporaryPassword: string): Promise<StoredUserRecord | null> {
+    const salt = generatePasswordSalt();
+    const passwordHash = hashPassword(temporaryPassword, salt);
+
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      const idx = db.users.findIndex((u) => u.id === userId);
+      if (idx === -1) return null;
+      db.users[idx] = {
+        ...db.users[idx],
+        salt,
+        passwordHash,
+        mustChangePassword: true,
+      };
+      return db.users[idx];
+    }
+
+    const existing = await prisma.user.findUnique({ where: { id: userId } });
+    if (!existing) return null;
+
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        salt,
+        passwordHash,
+        mustChangePassword: true,
+      },
+    });
+
+    return {
+      id: updated.id,
+      tenantId: updated.tenantId,
+      email: updated.email,
+      role: updated.role as Role,
+      name: updated.name,
+      phone: updated.phone || undefined,
+      licenseNumber: updated.licenseNumber || undefined,
+      specialty: updated.specialty || undefined,
+      active: updated.active,
+      mustChangePassword: updated.mustChangePassword,
+      salt: updated.salt,
+      passwordHash: updated.passwordHash,
+      createdAt: updated.createdAt.toISOString(),
+    };
+  }
+
+  async changeUserPassword(userId: string, newPassword: string): Promise<StoredUserRecord | null> {
+    const salt = generatePasswordSalt();
+    const passwordHash = hashPassword(newPassword, salt);
+
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      const idx = db.users.findIndex((u) => u.id === userId);
+      if (idx === -1) return null;
+      db.users[idx] = {
+        ...db.users[idx],
+        salt,
+        passwordHash,
+        mustChangePassword: false,
+      };
+      return db.users[idx];
+    }
+
+    const existing = await prisma.user.findUnique({ where: { id: userId } });
+    if (!existing) return null;
+
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        salt,
+        passwordHash,
+        mustChangePassword: false,
+      },
+    });
+
+    return {
+      id: updated.id,
+      tenantId: updated.tenantId,
+      email: updated.email,
+      role: updated.role as Role,
+      name: updated.name,
+      phone: updated.phone || undefined,
+      licenseNumber: updated.licenseNumber || undefined,
+      specialty: updated.specialty || undefined,
+      active: updated.active,
+      mustChangePassword: updated.mustChangePassword,
+      salt: updated.salt,
+      passwordHash: updated.passwordHash,
+      createdAt: updated.createdAt.toISOString(),
+    };
+  }
+
   // ---------------- TENANTS & 14-DAY TRIAL ----------------
   private mapTenantRow(row: {
     id: string;

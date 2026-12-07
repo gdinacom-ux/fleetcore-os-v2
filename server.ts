@@ -15,8 +15,6 @@ import {
 } from './src/server/config/prisma.ts';
 import {
   requireAuth,
-  requireRoles,
-  resolveScopedTenantId,
   sendError,
   type AuthedRequest,
 } from './src/server/middleware/auth.middleware.ts';
@@ -39,6 +37,7 @@ import { tenantRouter } from './src/server/routes/tenant.routes.ts';
 import { brandingRouter } from './src/server/routes/branding.routes.ts';
 import { superAdminRouter } from './src/server/routes/superadmin.routes.ts';
 import { backupRouter, restoreRouter } from './src/server/routes/backup.routes.ts';
+import { userRouter } from './src/server/routes/user.routes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -102,7 +101,7 @@ async function startServer() {
   });
 
   // --- Authentication & 14-Day Trial Onboarding ---
-  app.post('/api/auth/login', async (req, res, next) => {
+  const loginHandler = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const schema = z.object({
         email: z.string().trim().email('Ingresa un correo electrónico válido.'),
@@ -173,7 +172,10 @@ async function startServer() {
     } catch (err) {
       return next(err);
     }
-  });
+  };
+
+  app.post('/api/auth/login', loginHandler);
+  app.post('/api/v1/auth/login', loginHandler);
 
   app.post('/api/auth/onboarding', async (req, res, next) => {
     try {
@@ -229,49 +231,67 @@ async function startServer() {
     });
   });
 
-  // --- Tenant Team Management (Drivers & Mechanics) ---
-  app.get('/api/users', requireAuth, requireRoles('tenant_admin', 'mechanic'), async (req: AuthedRequest, res, next) => {
+  const changePasswordHandler = async (req: AuthedRequest, res: Response, next: NextFunction) => {
     try {
-      const tenantId = resolveScopedTenantId(req);
-      if (!tenantId) return sendError(res, 400, 'tenantId requerido.');
-      const users = await fleetRepo.listUsersByTenant(tenantId);
-      return res.json({
-        success: true,
-        data: users.map(sanitizeUser),
-      });
-    } catch (err) {
-      return next(err);
-    }
-  });
-
-  app.post('/api/users', requireAuth, requireRoles('tenant_admin'), async (req: AuthedRequest, res, next) => {
-    try {
-      const tenantId = resolveScopedTenantId(req);
-      if (!tenantId) return sendError(res, 400, 'tenantId requerido.');
+      const actor = req.currentUser;
+      if (!actor) return sendError(res, 401, 'No autenticado.');
 
       const schema = z.object({
-        email: z.string().trim().email('Correo inválido.'),
-        password: z.string().min(8, 'Contraseña mínima 8 caracteres.').max(128),
-        name: z.string().trim().min(2, 'Nombre obligatorio.').max(100),
-        role: z.enum(['tenant_admin', 'mechanic', 'driver']),
-        phone: z.string().trim().max(30).optional(),
-        licenseNumber: z.string().trim().max(40).optional(),
-        specialty: z.string().trim().max(80).optional(),
+        currentPassword: z.string().min(1, 'La contraseña actual o temporal es obligatoria.'),
+        newPassword: z
+          .string()
+          .min(8, 'La nueva contraseña debe tener al menos 8 caracteres.')
+          .max(128, 'La nueva contraseña excede la longitud máxima.'),
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
-        return sendError(res, 400, parsed.error.issues[0]?.message || 'Datos inválidos.');
+        return sendError(res, 400, parsed.error.issues[0]?.message || 'Datos de contraseña inválidos.');
       }
 
-      const created = await fleetRepo.createUser({ tenantId, ...parsed.data });
-      return res.status(201).json({ success: true, message: 'Usuario creado.', data: sanitizeUser(created) });
-    } catch (err) {
-      if (err instanceof Error && err.message === 'EMAIL_EXISTS') {
-        return sendError(res, 409, 'Ya existe un usuario con este correo.');
+      if (!verifyPassword(parsed.data.currentPassword, actor.salt, actor.passwordHash)) {
+        return sendError(res, 401, 'La contraseña actual o temporal ingresada es incorrecta.');
       }
+
+      if (parsed.data.currentPassword === parsed.data.newPassword) {
+        return sendError(res, 400, 'La nueva contraseña debe ser diferente a la contraseña temporal.');
+      }
+
+      const updated = await fleetRepo.changeUserPassword(actor.id, parsed.data.newPassword);
+      if (!updated) {
+        return sendError(res, 404, 'Usuario no encontrado.');
+      }
+
+      const accessToken = issueAccessToken(updated);
+
+      await appendAuditLog({
+        tenantId: updated.tenantId || 'platform',
+        userId: updated.id,
+        userEmail: updated.email,
+        action: 'PASSWORD_CHANGED_BY_USER',
+        entity: 'User',
+        entityId: updated.id,
+        ip: req.ip,
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: 'Contraseña actualizada correctamente.',
+        data: {
+          accessToken,
+          user: sanitizeUser(updated),
+        },
+      });
+    } catch (err) {
       return next(err);
     }
-  });
+  };
+
+  app.post('/api/auth/change-password', requireAuth, changePasswordHandler);
+  app.post('/api/v1/auth/change-password', requireAuth, changePasswordHandler);
+
+  // --- Tenant Team Management (Drivers, Mechanics & Password Reset) ---
+  app.use('/api/users', userRouter);
+  app.use('/api/v1/users', userRouter);
 
   // --- Evidence & Receipt Image Upload (Magic Bytes + Supabase Storage) ---
   app.post('/api/uploads/evidence', requireAuth, async (req: AuthedRequest, res, next) => {

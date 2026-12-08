@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Camera, Plus, Wrench, X } from 'lucide-react';
+import { Camera, CheckCircle2, Pencil, Plus, Trash2, Wrench, X } from 'lucide-react';
 import {
   PRIORITY_LABELS,
   WORK_ORDER_STATUS_META,
@@ -9,13 +9,31 @@ import {
   formatShortDate,
 } from '../../lib/formatters';
 import { useFleetStore } from '../../store/useFleetStore';
-import type { WorkOrder, WorkOrderPriority, WorkOrderStatus } from '../../types/fleet';
+import type { SparePart, WorkOrder, WorkOrderPriority, WorkOrderStatus } from '../../types/fleet';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { EditSparePartModal } from './EditSparePartModal';
+import { EditWorkOrderModal } from './EditWorkOrderModal';
 
 export const WorkOrdersView: React.FC = () => {
-  const { workOrders, vehicles, teamUsers, tenant, user, apiRequest, refreshWorkspaceData } = useFleetStore();
+  const {
+    workOrders,
+    vehicles,
+    teamUsers,
+    tenant,
+    user,
+    apiRequest,
+    refreshWorkspaceData,
+    deleteWorkOrder,
+    deleteSparePart,
+  } = useFleetStore();
   const [statusFilter, setStatusFilter] = useState<'ALL' | WorkOrderStatus>('ALL');
   const [showCreate, setShowCreate] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [editingOrder, setEditingOrder] = useState<WorkOrder | null>(null);
+  const [deletingOrder, setDeletingOrder] = useState<WorkOrder | null>(null);
+  const [editingPart, setEditingPart] = useState<SparePart | null>(null);
+  const [deletingPart, setDeletingPart] = useState<SparePart | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -185,6 +203,22 @@ export const WorkOrdersView: React.FC = () => {
         </button>
       </div>
 
+      {statusNotice ? (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{statusNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ) : null}
+
       {/* Filter Bar */}
       <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
         {(['ALL', 'PENDING', 'IN_PROGRESS', 'COMPLETED'] as const).map((st) => (
@@ -218,7 +252,7 @@ export const WorkOrdersView: React.FC = () => {
                   <th className="text-left py-3 px-4">Responsable</th>
                   <th className="text-left py-3 px-4">Estado</th>
                   <th className="text-right py-3 px-4">Costo Total</th>
-                  <th className="text-right py-3 px-4">Gestión</th>
+                  <th className="text-right py-3 px-4">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -254,19 +288,43 @@ export const WorkOrdersView: React.FC = () => {
                         {formatCurrency(wo.totalCost, tenant?.currency)}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setErrorMsg(null);
-                            setSelectedOrderId(wo.id);
-                            setLaborEdit(String(wo.laborCost));
-                            setResolutionEdit(wo.resolutionNotes || '');
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-md whitespace-nowrap"
-                        >
-                          <Wrench className="w-3.5 h-3.5" />
-                          <span>Gestionar</span>
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setErrorMsg(null);
+                              setSelectedOrderId(wo.id);
+                              setLaborEdit(String(wo.laborCost));
+                              setResolutionEdit(wo.resolutionNotes || '');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-md whitespace-nowrap cursor-pointer"
+                          >
+                            <Wrench className="w-3.5 h-3.5" />
+                            <span>Gestionar</span>
+                          </button>
+                          {isAdmin || (user?.role === 'mechanic' && wo.assignedMechanicId === user.id) ? (
+                            <button
+                              type="button"
+                              onClick={() => setEditingOrder(wo)}
+                              title={`Editar orden ${wo.code}`}
+                              aria-label={`Editar orden ${wo.code}`}
+                              className="p-1.5 text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 hover:text-slate-900 rounded-md cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          ) : null}
+                          {isAdmin ? (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingOrder(wo)}
+                              title={`Eliminar orden ${wo.code}`}
+                              aria-label={`Eliminar orden ${wo.code}`}
+                              className="p-1.5 text-red-600 bg-white border border-red-200 hover:bg-red-50 hover:text-red-700 rounded-md cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -548,24 +606,56 @@ export const WorkOrdersView: React.FC = () => {
                         <th className="text-right py-2 px-3">Cant.</th>
                         <th className="text-right py-2 px-3">Unit.</th>
                         <th className="text-right py-2 px-3">Subtotal</th>
+                        <th className="text-right py-2 px-3">Acciones</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {selectedOrder.spareParts.map((sp) => (
-                        <tr key={sp.id}>
-                          <td className="py-2 px-3">
-                            <span className="font-medium text-slate-900">{sp.name}</span>
-                            {sp.sku ? <span className="ml-2 font-mono text-slate-400">{sp.sku}</span> : null}
-                          </td>
-                          <td className="py-2 px-3 text-right font-mono-tabular">{sp.quantity}</td>
-                          <td className="py-2 px-3 text-right font-mono-tabular">
-                            {formatCurrency(sp.unitCost, tenant?.currency)}
-                          </td>
-                          <td className="py-2 px-3 text-right font-mono-tabular font-semibold">
-                            {formatCurrency(sp.totalCost, tenant?.currency)}
-                          </td>
-                        </tr>
-                      ))}
+                      {selectedOrder.spareParts.map((sp) => {
+                        const canEditParts =
+                          isAdmin ||
+                          (user?.role === 'mechanic' && selectedOrder.assignedMechanicId === user.id);
+                        return (
+                          <tr key={sp.id}>
+                            <td className="py-2 px-3">
+                              <span className="font-medium text-slate-900">{sp.name}</span>
+                              {sp.sku ? <span className="ml-2 font-mono text-slate-400">{sp.sku}</span> : null}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono-tabular">{sp.quantity}</td>
+                            <td className="py-2 px-3 text-right font-mono-tabular">
+                              {formatCurrency(sp.unitCost, tenant?.currency)}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono-tabular font-semibold">
+                              {formatCurrency(sp.totalCost, tenant?.currency)}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              {canEditParts ? (
+                                <div className="inline-flex items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingPart(sp)}
+                                    title={`Editar repuesto ${sp.name}`}
+                                    aria-label={`Editar repuesto ${sp.name}`}
+                                    className="p-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded cursor-pointer"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeletingPart(sp)}
+                                    title={`Eliminar repuesto ${sp.name}`}
+                                    aria-label={`Eliminar repuesto ${sp.name}`}
+                                    className="p-1 text-red-600 hover:text-red-700 hover:bg-red-50 rounded cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-slate-300">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -649,6 +739,55 @@ export const WorkOrdersView: React.FC = () => {
           </div>
         </div>
       ) : null}
+
+      <EditWorkOrderModal
+        workOrder={editingOrder}
+        vehicles={vehicles}
+        mechanics={mechanics}
+        isAdmin={isAdmin}
+        onClose={() => setEditingOrder(null)}
+        onSuccess={(updated) => setStatusNotice(`Orden ${updated.code} actualizada correctamente.`)}
+      />
+
+      <EditSparePartModal
+        sparePart={editingPart}
+        onClose={() => setEditingPart(null)}
+        onSuccess={() => setStatusNotice('Repuesto actualizado y costos recalculados.')}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingOrder)}
+        title="Eliminar Orden de Trabajo"
+        entityLabel={deletingOrder ? `${deletingOrder.code} · ${deletingOrder.title}` : ''}
+        description="Se eliminará permanentemente esta orden de trabajo junto con todos sus repuestos asociados en la base de datos."
+        confirmText="Eliminar orden"
+        onClose={() => setDeletingOrder(null)}
+        onConfirm={async () => {
+          if (!deletingOrder) return;
+          const code = deletingOrder.code;
+          const id = deletingOrder.id;
+          await deleteWorkOrder(id);
+          if (selectedOrderId === id) {
+            setSelectedOrderId(null);
+          }
+          setStatusNotice(`Orden ${code} eliminada.`);
+        }}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingPart)}
+        title="Eliminar Repuesto"
+        entityLabel={deletingPart ? `${deletingPart.name} (${deletingPart.quantity} und.)` : ''}
+        description="Al eliminar este repuesto se descontará automáticamente de los costos de repuestos y del total de la orden de trabajo."
+        confirmText="Eliminar repuesto"
+        onClose={() => setDeletingPart(null)}
+        onConfirm={async () => {
+          if (!deletingPart) return;
+          const partName = deletingPart.name;
+          await deleteSparePart(deletingPart.workOrderId, deletingPart.id);
+          setStatusNotice(`Repuesto "${partName}" eliminado de la orden.`);
+        }}
+      />
     </div>
   );
 };

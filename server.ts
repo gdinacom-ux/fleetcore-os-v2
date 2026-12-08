@@ -30,7 +30,7 @@ import {
 import { uploadEvidenceImage, validateImageMagicBytes } from './src/server/services/storage.service.ts';
 import { vehicleRouter } from './src/server/routes/vehicle.routes.ts';
 import { maintenanceRouter } from './src/server/routes/maintenance.routes.ts';
-import { workOrderRouter } from './src/server/routes/workOrder.routes.ts';
+import { sparePartRouter, workOrderRouter } from './src/server/routes/workOrder.routes.ts';
 import { fuelRouter } from './src/server/routes/fuel.routes.ts';
 import { dashboardRouter } from './src/server/routes/dashboard.routes.ts';
 import { tenantRouter } from './src/server/routes/tenant.routes.ts';
@@ -347,6 +347,7 @@ async function startServer() {
   app.use('/api/vehicles', vehicleRouter);
   app.use('/api/maintenance', maintenanceRouter);
   app.use('/api/work-orders', workOrderRouter);
+  app.use('/api/spare-parts', sparePartRouter);
   app.use('/api/fuel', fuelRouter);
   app.use('/api/dashboard', dashboardRouter);
   app.use('/api/tenants', tenantRouter);

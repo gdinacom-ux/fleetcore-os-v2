@@ -55,10 +55,55 @@ export async function updateVehicle(req: AuthedRequest, res: Response) {
     return sendError(res, 400, parsed.error.issues[0]?.message || 'Datos inválidos.');
   }
 
-  const updated = await fleetRepo.updateVehicle(tenantId, req.params.id, parsed.data);
-  if (!updated) return sendError(res, 404, 'Vehículo no encontrado en tu empresa.');
+  try {
+    const updated = await fleetRepo.updateVehicle(tenantId, req.params.id, parsed.data);
+    if (!updated) return sendError(res, 404, 'Vehículo no encontrado en tu empresa.');
 
-  return res.json({ success: true, message: 'Vehículo actualizado.', data: updated });
+    await appendAuditLog({
+      tenantId,
+      userId: req.currentUser!.id,
+      userEmail: req.currentUser!.email,
+      action: 'VEHICLE_UPDATED',
+      entity: 'Vehicle',
+      entityId: updated.id,
+      metadata: { plate: updated.plate },
+      ip: req.ip,
+    });
+
+    return res.json({ success: true, message: 'Vehículo actualizado.', data: updated });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'PLATE_EXISTS') {
+      return sendError(res, 409, 'Ya existe un vehículo con esta placa en tu empresa.');
+    }
+    if (err instanceof Error && err.message === 'VIN_EXISTS') {
+      return sendError(res, 409, 'Ya existe un vehículo con este número VIN en tu empresa.');
+    }
+    if (err instanceof Error && err.message === 'DRIVER_NOT_FOUND') {
+      return sendError(res, 400, 'El conductor seleccionado no pertenece a esta empresa.');
+    }
+    throw err;
+  }
+}
+
+export async function deleteVehicle(req: AuthedRequest, res: Response) {
+  const tenantId = resolveScopedTenantId(req);
+  if (!tenantId) return sendError(res, 400, 'tenantId requerido.');
+
+  const deleted = await fleetRepo.deleteVehicle(tenantId, req.params.id);
+  if (!deleted) return sendError(res, 404, 'Vehículo no encontrado en tu empresa.');
+
+  await appendAuditLog({
+    tenantId,
+    userId: req.currentUser!.id,
+    userEmail: req.currentUser!.email,
+    action: 'VEHICLE_DELETED',
+    entity: 'Vehicle',
+    entityId: deleted.id,
+    metadata: { plate: deleted.plate },
+    ip: req.ip,
+  });
+
+  return res.json({ success: true, message: `Vehículo ${deleted.plate} eliminado.`, data: deleted });
 }
 
 export async function updateVehicleOdometer(req: AuthedRequest, res: Response) {

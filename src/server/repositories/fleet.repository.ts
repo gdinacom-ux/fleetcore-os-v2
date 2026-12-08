@@ -36,7 +36,12 @@ import type {
 } from '../../types/fleet.ts';
 import type { CreateVehicleDTO, UpdateOdometerDTO, UpdateVehicleDTO } from '../schemas/vehicle.schema.ts';
 import type { CompleteMaintenancePlanDTO, CreateMaintenancePlanDTO } from '../schemas/maintenance.schema.ts';
-import type { AddSparePartDTO, CreateWorkOrderDTO, UpdateWorkOrderDTO } from '../schemas/workOrder.schema.ts';
+import type {
+  AddSparePartDTO,
+  CreateWorkOrderDTO,
+  UpdateSparePartDTO,
+  UpdateWorkOrderDTO,
+} from '../schemas/workOrder.schema.ts';
 import type { CreateFuelLogDTO } from '../schemas/fuel.schema.ts';
 import type { BackupDocumentDTO } from '../schemas/backup.schema.ts';
 
@@ -338,6 +343,115 @@ export class FleetRepository {
       passwordHash: updated.passwordHash,
       createdAt: updated.createdAt.toISOString(),
     };
+  }
+
+  async updateUser(
+    userId: string,
+    patch: {
+      name?: string;
+      email?: string;
+      role?: Exclude<Role, 'super_admin'>;
+      phone?: string | null;
+      licenseNumber?: string | null;
+      specialty?: string | null;
+      active?: boolean;
+    },
+  ): Promise<StoredUserRecord | null> {
+    const normalizedEmail = patch.email !== undefined ? patch.email.trim().toLowerCase() : undefined;
+
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      const idx = db.users.findIndex((u) => u.id === userId);
+      if (idx === -1) return null;
+      const cur = db.users[idx];
+
+      if (normalizedEmail && normalizedEmail !== cur.email.toLowerCase()) {
+        if (db.users.some((u) => u.id !== userId && u.email.toLowerCase() === normalizedEmail)) {
+          throw new Error('EMAIL_EXISTS');
+        }
+      }
+
+      db.users[idx] = {
+        ...cur,
+        ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+        ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
+        ...(patch.role !== undefined && cur.role !== 'super_admin' ? { role: patch.role } : {}),
+        ...(patch.phone !== undefined ? { phone: patch.phone?.trim() || undefined } : {}),
+        ...(patch.licenseNumber !== undefined ? { licenseNumber: patch.licenseNumber?.trim() || undefined } : {}),
+        ...(patch.specialty !== undefined ? { specialty: patch.specialty?.trim() || undefined } : {}),
+        ...(patch.active !== undefined ? { active: patch.active } : {}),
+      };
+      return db.users[idx];
+    }
+
+    const existing = await prisma.user.findUnique({ where: { id: userId } });
+    if (!existing) return null;
+
+    if (normalizedEmail && normalizedEmail !== existing.email.toLowerCase()) {
+      const collision = await prisma.user.findFirst({
+        where: {
+          id: { not: userId },
+          email: { equals: normalizedEmail, mode: 'insensitive' },
+        },
+        select: { id: true },
+      });
+      if (collision) {
+        throw new Error('EMAIL_EXISTS');
+      }
+    }
+
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+        ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
+        ...(patch.role !== undefined && existing.role !== 'super_admin' ? { role: patch.role } : {}),
+        ...(patch.phone !== undefined ? { phone: patch.phone?.trim() || null } : {}),
+        ...(patch.licenseNumber !== undefined ? { licenseNumber: patch.licenseNumber?.trim() || null } : {}),
+        ...(patch.specialty !== undefined ? { specialty: patch.specialty?.trim() || null } : {}),
+        ...(patch.active !== undefined ? { active: patch.active } : {}),
+      },
+    });
+
+    return {
+      id: updated.id,
+      tenantId: updated.tenantId,
+      email: updated.email,
+      role: updated.role as Role,
+      name: updated.name,
+      phone: updated.phone || undefined,
+      licenseNumber: updated.licenseNumber || undefined,
+      specialty: updated.specialty || undefined,
+      active: updated.active,
+      mustChangePassword: updated.mustChangePassword,
+      salt: updated.salt,
+      passwordHash: updated.passwordHash,
+      createdAt: updated.createdAt.toISOString(),
+    };
+  }
+
+  async deleteUser(userId: string): Promise<boolean> {
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      const idx = db.users.findIndex((u) => u.id === userId);
+      if (idx === -1) return false;
+      db.users.splice(idx, 1);
+      db.vehicles = db.vehicles.map((v) =>
+        v.assignedDriverId === userId ? { ...v, assignedDriverId: null, assignedDriverName: null } : v,
+      );
+      db.workOrders = db.workOrders.map((wo) => ({
+        ...wo,
+        reportedById: wo.reportedById === userId ? null : wo.reportedById,
+        assignedMechanicId: wo.assignedMechanicId === userId ? null : wo.assignedMechanicId,
+      }));
+      db.fuelLogs = db.fuelLogs.map((fl) => (fl.driverId === userId ? { ...fl, driverId: null } : fl));
+      return true;
+    }
+
+    const existing = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+    if (!existing) return false;
+    await prisma.user.delete({ where: { id: userId } });
+    return true;
   }
 
   // ---------------- TENANTS & 14-DAY TRIAL ----------------
@@ -988,8 +1102,24 @@ export class FleetRepository {
       const idx = db.vehicles.findIndex((v) => v.id === vehicleId && v.tenantId === tenantId);
       if (idx === -1) return null;
       const cur = db.vehicles[idx];
+
+      if ('plate' in dto && dto.plate) {
+        if (db.vehicles.some((v) => v.tenantId === tenantId && v.id !== vehicleId && v.plate === dto.plate)) {
+          throw new Error('PLATE_EXISTS');
+        }
+      }
+      if ('vin' in dto && dto.vin) {
+        if (db.vehicles.some((v) => v.tenantId === tenantId && v.id !== vehicleId && v.vin === dto.vin)) {
+          throw new Error('VIN_EXISTS');
+        }
+      }
+
       const nextDriverId = 'assignedDriverId' in dto ? dto.assignedDriverId : cur.assignedDriverId;
       const driver = nextDriverId ? db.users.find((u) => u.id === nextDriverId && u.tenantId === tenantId) : null;
+      if (nextDriverId && !driver) {
+        throw new Error('DRIVER_NOT_FOUND');
+      }
+
       db.vehicles[idx] = {
         ...cur,
         ...dto,
@@ -1002,6 +1132,31 @@ export class FleetRepository {
 
     const existing = await prisma.vehicle.findFirst({ where: { id: vehicleId, tenantId } });
     if (!existing) return null;
+
+    if ('plate' in dto && dto.plate && dto.plate !== existing.plate) {
+      const dupPlate = await prisma.vehicle.findFirst({
+        where: { tenantId, plate: dto.plate, id: { not: existing.id } },
+        select: { id: true },
+      });
+      if (dupPlate) throw new Error('PLATE_EXISTS');
+    }
+
+    if ('vin' in dto && dto.vin && dto.vin !== existing.vin) {
+      const dupVin = await prisma.vehicle.findFirst({
+        where: { tenantId, vin: dto.vin, id: { not: existing.id } },
+        select: { id: true },
+      });
+      if (dupVin) throw new Error('VIN_EXISTS');
+    }
+
+    if ('assignedDriverId' in dto && dto.assignedDriverId) {
+      const driver = await prisma.user.findFirst({
+        where: { id: dto.assignedDriverId, tenantId },
+        select: { id: true },
+      });
+      if (!driver) throw new Error('DRIVER_NOT_FOUND');
+    }
+
     const r = await prisma.vehicle.update({
       where: { id: existing.id },
       data: dto,
@@ -1025,6 +1180,36 @@ export class FleetRepository {
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
     };
+  }
+
+  async deleteVehicle(tenantId: string, vehicleId: string): Promise<{ id: string; plate: string } | null> {
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      const idx = db.vehicles.findIndex((v) => v.id === vehicleId && v.tenantId === tenantId);
+      if (idx === -1) return null;
+      const target = db.vehicles[idx];
+      db.vehicles.splice(idx, 1);
+
+      const removedWorkOrderIds = new Set(
+        db.workOrders.filter((w) => w.vehicleId === vehicleId && w.tenantId === tenantId).map((w) => w.id),
+      );
+      db.workOrders = db.workOrders.filter((w) => !(w.vehicleId === vehicleId && w.tenantId === tenantId));
+      db.spareParts = db.spareParts.filter((sp) => !removedWorkOrderIds.has(sp.workOrderId));
+      db.maintenancePlans = db.maintenancePlans.filter((p) => !(p.vehicleId === vehicleId && p.tenantId === tenantId));
+      db.maintenanceRecords = db.maintenanceRecords.filter((r) => !(r.vehicleId === vehicleId && r.tenantId === tenantId));
+      db.fuelLogs = db.fuelLogs.filter((f) => !(f.vehicleId === vehicleId && f.tenantId === tenantId));
+
+      return { id: target.id, plate: target.plate };
+    }
+
+    const existing = await prisma.vehicle.findFirst({
+      where: { id: vehicleId, tenantId },
+      select: { id: true, plate: true },
+    });
+    if (!existing) return null;
+
+    await prisma.vehicle.delete({ where: { id: existing.id } });
+    return existing;
   }
 
   // ---------------- PREVENTIVE MAINTENANCE ----------------
@@ -1591,6 +1776,16 @@ export class FleetRepository {
       const idx = db.workOrders.findIndex((w) => w.id === workOrderId && w.tenantId === tenantId);
       if (idx === -1) return null;
       const cur = db.workOrders[idx];
+
+      const nextVehicleId = dto.vehicleId ?? cur.vehicleId;
+      if (dto.vehicleId && !db.vehicles.some((v) => v.id === dto.vehicleId && v.tenantId === tenantId)) {
+        throw new Error('VEHICLE_NOT_FOUND');
+      }
+      if (dto.assignedMechanicId) {
+        const mech = db.users.find((u) => u.id === dto.assignedMechanicId && u.tenantId === tenantId);
+        if (!mech) throw new Error('MECHANIC_NOT_FOUND');
+      }
+
       const nextStatus = dto.status ?? cur.status;
       const nextLabor = dto.laborCost ?? cur.laborCost;
       const nextTotal = Number((nextLabor + cur.partsCost).toFixed(2));
@@ -1598,6 +1793,11 @@ export class FleetRepository {
 
       db.workOrders[idx] = {
         ...cur,
+        vehicleId: nextVehicleId,
+        ...(dto.title !== undefined ? { title: dto.title } : {}),
+        ...(dto.failureDescription !== undefined ? { failureDescription: dto.failureDescription } : {}),
+        ...(dto.maintenanceType !== undefined ? { maintenanceType: dto.maintenanceType } : {}),
+        ...(dto.odometerAtReport !== undefined ? { odometerAtReport: dto.odometerAtReport } : {}),
         ...(dto.assignedMechanicId !== undefined ? { assignedMechanicId: dto.assignedMechanicId } : {}),
         ...(dto.externalWorkshop !== undefined ? { externalWorkshop: dto.externalWorkshop } : {}),
         ...(dto.priority ? { priority: dto.priority } : {}),
@@ -1611,28 +1811,29 @@ export class FleetRepository {
         updatedAt: nowIso,
       };
 
-      const veh = db.vehicles.find((v) => v.id === cur.vehicleId);
+      const veh = db.vehicles.find((v) => v.id === nextVehicleId);
       if (veh) {
         if (nextStatus === 'IN_PROGRESS') veh.status = 'IN_SHOP';
         if (nextStatus === 'COMPLETED' || nextStatus === 'CANCELLED') veh.status = 'ACTIVE';
       }
       if (nextStatus === 'COMPLETED' && cur.status !== 'COMPLETED') {
-        const mechanic = db.users.find((u) => u.id === db.workOrders[idx].assignedMechanicId);
+        const updatedWo = db.workOrders[idx];
+        const mechanic = db.users.find((u) => u.id === updatedWo.assignedMechanicId);
         db.maintenanceRecords.unshift({
           id: `rec-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
           tenantId,
-          vehicleId: cur.vehicleId,
+          vehicleId: nextVehicleId,
           planId: null,
           workOrderId: cur.id,
-          maintenanceType: cur.maintenanceType,
-          title: cur.title,
+          maintenanceType: updatedWo.maintenanceType,
+          title: updatedWo.title,
           description: dto.resolutionNotes || `Orden ${cur.code} completada.`,
           performedAt: nowIso,
-          odometerAtService: cur.odometerAtReport,
+          odometerAtService: updatedWo.odometerAtReport,
           laborCost: nextLabor,
           partsCost: cur.partsCost,
           totalCost: nextTotal,
-          performedBy: mechanic?.name || cur.externalWorkshop || 'Taller interno',
+          performedBy: mechanic?.name || updatedWo.externalWorkshop || 'Taller interno',
           receiptUrl: dto.evidenceUrls?.[0] ?? cur.evidenceUrls[0] ?? null,
           createdAt: nowIso,
         });
@@ -1647,15 +1848,41 @@ export class FleetRepository {
     });
     if (!existing) return null;
 
+    if (dto.vehicleId && dto.vehicleId !== existing.vehicleId) {
+      const targetVehicle = await prisma.vehicle.findFirst({
+        where: { id: dto.vehicleId, tenantId },
+        select: { id: true },
+      });
+      if (!targetVehicle) throw new Error('VEHICLE_NOT_FOUND');
+    }
+
+    if (dto.assignedMechanicId) {
+      const mechanic = await prisma.user.findFirst({
+        where: { id: dto.assignedMechanicId, tenantId },
+        select: { id: true },
+      });
+      if (!mechanic) throw new Error('MECHANIC_NOT_FOUND');
+    }
+
+    const nextVehicleId = dto.vehicleId ?? existing.vehicleId;
+    const nextTitle = dto.title ?? existing.title;
+    const nextFailureDescription = dto.failureDescription ?? existing.failureDescription;
+    const nextMaintenanceType = dto.maintenanceType ?? existing.maintenanceType;
+    const nextOdometerAtReport = dto.odometerAtReport ?? existing.odometerAtReport;
     const nextStatus = dto.status ?? existing.status;
     const nextLabor = dto.laborCost ?? existing.laborCost;
     const nextTotal = Number((nextLabor + existing.partsCost).toFixed(2));
     const now = new Date();
 
     await prisma.$transaction(async (tx) => {
-      await tx.workOrder.update({
+      const updatedWo = await tx.workOrder.update({
         where: { id: existing.id },
         data: {
+          ...(dto.vehicleId !== undefined ? { vehicleId: dto.vehicleId } : {}),
+          ...(dto.title !== undefined ? { title: dto.title } : {}),
+          ...(dto.failureDescription !== undefined ? { failureDescription: dto.failureDescription } : {}),
+          ...(dto.maintenanceType !== undefined ? { maintenanceType: dto.maintenanceType } : {}),
+          ...(dto.odometerAtReport !== undefined ? { odometerAtReport: dto.odometerAtReport } : {}),
           ...(dto.assignedMechanicId !== undefined ? { assignedMechanicId: dto.assignedMechanicId } : {}),
           ...(dto.externalWorkshop !== undefined ? { externalWorkshop: dto.externalWorkshop } : {}),
           ...(dto.priority ? { priority: dto.priority } : {}),
@@ -1667,27 +1894,33 @@ export class FleetRepository {
           startedAt: nextStatus === 'IN_PROGRESS' && !existing.startedAt ? now : existing.startedAt,
           completedAt: nextStatus === 'COMPLETED' && !existing.completedAt ? now : existing.completedAt,
         },
+        include: { assignedMechanic: { select: { name: true } } },
       });
       if (nextStatus === 'IN_PROGRESS') {
-        await tx.vehicle.update({ where: { id: existing.vehicleId }, data: { status: 'IN_SHOP' } });
+        await tx.vehicle.update({ where: { id: nextVehicleId }, data: { status: 'IN_SHOP' } });
       } else if (nextStatus === 'COMPLETED' || nextStatus === 'CANCELLED') {
-        await tx.vehicle.update({ where: { id: existing.vehicleId }, data: { status: 'ACTIVE' } });
+        await tx.vehicle.update({ where: { id: nextVehicleId }, data: { status: 'ACTIVE' } });
       }
       if (nextStatus === 'COMPLETED' && existing.status !== 'COMPLETED') {
         await tx.maintenanceRecord.create({
           data: {
             tenantId,
-            vehicleId: existing.vehicleId,
+            vehicleId: nextVehicleId,
             workOrderId: existing.id,
-            maintenanceType: existing.maintenanceType,
-            title: existing.title,
+            maintenanceType: nextMaintenanceType,
+            title: nextTitle,
             description: dto.resolutionNotes || `Orden ${existing.code} completada.`,
             performedAt: now,
-            odometerAtService: existing.odometerAtReport,
+            odometerAtService: nextOdometerAtReport,
             laborCost: nextLabor,
             partsCost: existing.partsCost,
             totalCost: nextTotal,
-            performedBy: existing.assignedMechanic?.name || existing.externalWorkshop || 'Taller interno',
+            performedBy:
+              updatedWo.assignedMechanic?.name ||
+              updatedWo.externalWorkshop ||
+              existing.assignedMechanic?.name ||
+              existing.externalWorkshop ||
+              'Taller interno',
           },
         });
       }
@@ -1695,6 +1928,80 @@ export class FleetRepository {
 
     const list = await this.listWorkOrders(tenantId);
     return list.find((w) => w.id === workOrderId) || null;
+  }
+
+  async deleteWorkOrder(tenantId: string, workOrderId: string): Promise<{ id: string; code: string } | null> {
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      const idx = db.workOrders.findIndex((w) => w.id === workOrderId && w.tenantId === tenantId);
+      if (idx === -1) return null;
+      const target = db.workOrders[idx];
+      db.workOrders.splice(idx, 1);
+      db.spareParts = db.spareParts.filter((sp) => !(sp.workOrderId === workOrderId && sp.tenantId === tenantId));
+      db.maintenanceRecords = db.maintenanceRecords.map((r) =>
+        r.workOrderId === workOrderId ? { ...r, workOrderId: null } : r,
+      );
+
+      if (target.status === 'IN_PROGRESS') {
+        const hasOtherInShop = db.workOrders.some(
+          (w) => w.tenantId === tenantId && w.vehicleId === target.vehicleId && w.status === 'IN_PROGRESS',
+        );
+        if (!hasOtherInShop) {
+          const veh = db.vehicles.find((v) => v.id === target.vehicleId && v.tenantId === tenantId);
+          if (veh && veh.status === 'IN_SHOP') {
+            veh.status = 'ACTIVE';
+          }
+        }
+      }
+      return { id: target.id, code: target.code };
+    }
+
+    const existing = await prisma.workOrder.findFirst({
+      where: { id: workOrderId, tenantId },
+      select: { id: true, code: true, vehicleId: true, status: true },
+    });
+    if (!existing) return null;
+
+    await prisma.$transaction(async (tx) => {
+      await tx.workOrder.delete({ where: { id: existing.id } });
+      if (existing.status === 'IN_PROGRESS') {
+        const remainingInProgress = await tx.workOrder.count({
+          where: { tenantId, vehicleId: existing.vehicleId, status: 'IN_PROGRESS' },
+        });
+        if (remainingInProgress === 0) {
+          await tx.vehicle.updateMany({
+            where: { id: existing.vehicleId, tenantId, status: 'IN_SHOP' },
+            data: { status: 'ACTIVE' },
+          });
+        }
+      }
+    });
+
+    return { id: existing.id, code: existing.code };
+  }
+
+  async findSparePartById(tenantId: string, partId: string): Promise<SparePart | null> {
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      return db.spareParts.find((sp) => sp.id === partId && sp.tenantId === tenantId) || null;
+    }
+    const row = await prisma.sparePart.findFirst({
+      where: { id: partId, tenantId },
+    });
+    if (!row) return null;
+    return {
+      id: row.id,
+      tenantId: row.tenantId,
+      workOrderId: row.workOrderId,
+      sku: row.sku,
+      name: row.name,
+      category: row.category,
+      quantity: row.quantity,
+      unitCost: row.unitCost,
+      totalCost: row.totalCost,
+      supplier: row.supplier,
+      createdAt: row.createdAt.toISOString(),
+    };
   }
 
   async addSparePart(tenantId: string, workOrderId: string, dto: AddSparePartDTO): Promise<WorkOrder | null> {
@@ -1717,7 +2024,10 @@ export class FleetRepository {
         supplier: dto.supplier ?? null,
         createdAt: new Date().toISOString(),
       });
-      wo.partsCost = Number((wo.partsCost + partTotal).toFixed(2));
+      const partsSum = db.spareParts
+        .filter((sp) => sp.workOrderId === workOrderId && sp.tenantId === tenantId)
+        .reduce((acc, sp) => acc + sp.totalCost, 0);
+      wo.partsCost = Number(partsSum.toFixed(2));
       wo.totalCost = Number((wo.laborCost + wo.partsCost).toFixed(2));
       wo.updatedAt = new Date().toISOString();
       const list = await this.listWorkOrders(tenantId);
@@ -1741,12 +2051,150 @@ export class FleetRepository {
           supplier: dto.supplier || null,
         },
       });
-      const nextPartsCost = Number((existing.partsCost + partTotal).toFixed(2));
+      const agg = await tx.sparePart.aggregate({
+        where: { tenantId, workOrderId },
+        _sum: { totalCost: true },
+      });
+      const nextPartsCost = Number((agg._sum.totalCost ?? 0).toFixed(2));
       await tx.workOrder.update({
         where: { id: workOrderId },
         data: {
           partsCost: nextPartsCost,
           totalCost: Number((existing.laborCost + nextPartsCost).toFixed(2)),
+        },
+      });
+    });
+
+    const list = await this.listWorkOrders(tenantId);
+    return list.find((w) => w.id === workOrderId) || null;
+  }
+
+  async updateSparePart(
+    tenantId: string,
+    workOrderId: string,
+    partId: string,
+    dto: UpdateSparePartDTO,
+  ): Promise<WorkOrder | null> {
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      const wo = db.workOrders.find((w) => w.id === workOrderId && w.tenantId === tenantId);
+      if (!wo) return null;
+      const partIdx = db.spareParts.findIndex(
+        (sp) => sp.id === partId && sp.workOrderId === workOrderId && sp.tenantId === tenantId,
+      );
+      if (partIdx === -1) return null;
+      const cur = db.spareParts[partIdx];
+      const nextQty = dto.quantity ?? cur.quantity;
+      const nextUnitCost = dto.unitCost ?? cur.unitCost;
+      const nextTotalCost = Number((nextQty * nextUnitCost).toFixed(2));
+
+      db.spareParts[partIdx] = {
+        ...cur,
+        ...(dto.sku !== undefined ? { sku: dto.sku || null } : {}),
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.category !== undefined ? { category: dto.category } : {}),
+        quantity: nextQty,
+        unitCost: nextUnitCost,
+        totalCost: nextTotalCost,
+        ...(dto.supplier !== undefined ? { supplier: dto.supplier || null } : {}),
+      };
+
+      const partsSum = db.spareParts
+        .filter((sp) => sp.workOrderId === workOrderId && sp.tenantId === tenantId)
+        .reduce((acc, sp) => acc + sp.totalCost, 0);
+      wo.partsCost = Number(partsSum.toFixed(2));
+      wo.totalCost = Number((wo.laborCost + wo.partsCost).toFixed(2));
+      wo.updatedAt = new Date().toISOString();
+
+      const list = await this.listWorkOrders(tenantId);
+      return list.find((w) => w.id === workOrderId) || null;
+    }
+
+    const existingWo = await prisma.workOrder.findFirst({ where: { id: workOrderId, tenantId } });
+    if (!existingWo) return null;
+
+    const existingPart = await prisma.sparePart.findFirst({
+      where: { id: partId, workOrderId, tenantId },
+    });
+    if (!existingPart) return null;
+
+    const nextQty = dto.quantity ?? existingPart.quantity;
+    const nextUnitCost = dto.unitCost ?? existingPart.unitCost;
+    const nextTotalCost = Number((nextQty * nextUnitCost).toFixed(2));
+
+    await prisma.$transaction(async (tx) => {
+      await tx.sparePart.update({
+        where: { id: existingPart.id },
+        data: {
+          ...(dto.sku !== undefined ? { sku: dto.sku || null } : {}),
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(dto.category !== undefined ? { category: dto.category } : {}),
+          quantity: nextQty,
+          unitCost: nextUnitCost,
+          totalCost: nextTotalCost,
+          ...(dto.supplier !== undefined ? { supplier: dto.supplier || null } : {}),
+        },
+      });
+      const agg = await tx.sparePart.aggregate({
+        where: { tenantId, workOrderId },
+        _sum: { totalCost: true },
+      });
+      const nextPartsCost = Number((agg._sum.totalCost ?? 0).toFixed(2));
+      await tx.workOrder.update({
+        where: { id: existingWo.id },
+        data: {
+          partsCost: nextPartsCost,
+          totalCost: Number((existingWo.laborCost + nextPartsCost).toFixed(2)),
+        },
+      });
+    });
+
+    const list = await this.listWorkOrders(tenantId);
+    return list.find((w) => w.id === workOrderId) || null;
+  }
+
+  async deleteSparePart(tenantId: string, workOrderId: string, partId: string): Promise<WorkOrder | null> {
+    if (!isDatabaseConnected()) {
+      const db = getMemoryDb();
+      const wo = db.workOrders.find((w) => w.id === workOrderId && w.tenantId === tenantId);
+      if (!wo) return null;
+      const partIdx = db.spareParts.findIndex(
+        (sp) => sp.id === partId && sp.workOrderId === workOrderId && sp.tenantId === tenantId,
+      );
+      if (partIdx === -1) return null;
+      db.spareParts.splice(partIdx, 1);
+
+      const partsSum = db.spareParts
+        .filter((sp) => sp.workOrderId === workOrderId && sp.tenantId === tenantId)
+        .reduce((acc, sp) => acc + sp.totalCost, 0);
+      wo.partsCost = Number(partsSum.toFixed(2));
+      wo.totalCost = Number((wo.laborCost + wo.partsCost).toFixed(2));
+      wo.updatedAt = new Date().toISOString();
+
+      const list = await this.listWorkOrders(tenantId);
+      return list.find((w) => w.id === workOrderId) || null;
+    }
+
+    const existingWo = await prisma.workOrder.findFirst({ where: { id: workOrderId, tenantId } });
+    if (!existingWo) return null;
+
+    const existingPart = await prisma.sparePart.findFirst({
+      where: { id: partId, workOrderId, tenantId },
+    });
+    if (!existingPart) return null;
+
+    await prisma.$transaction(async (tx) => {
+      await tx.sparePart.delete({ where: { id: existingPart.id } });
+      const agg = await tx.sparePart.aggregate({
+        where: { tenantId, workOrderId },
+        _sum: { totalCost: true },
+      });
+      const nextPartsCost = Number((agg._sum.totalCost ?? 0).toFixed(2));
+      await tx.workOrder.update({
+        where: { id: existingWo.id },
+        data: {
+          partsCost: nextPartsCost,
+          totalCost: Number((existingWo.laborCost + nextPartsCost).toFixed(2)),
         },
       });
     });

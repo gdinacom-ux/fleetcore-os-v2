@@ -1,15 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { Gauge, Plus, Search, X } from 'lucide-react';
+import { CheckCircle2, Gauge, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { FUEL_TYPE_LABELS, VEHICLE_STATUS_META, formatKm } from '../../lib/formatters';
 import { useFleetStore } from '../../store/useFleetStore';
 import type { FuelType, Vehicle, VehicleStatus } from '../../types/fleet';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { EditVehicleModal } from './EditVehicleModal';
 
 export const VehiclesInventoryView: React.FC = () => {
-  const { vehicles, teamUsers, user, apiRequest, refreshWorkspaceData } = useFleetStore();
+  const { vehicles, teamUsers, user, apiRequest, refreshWorkspaceData, deleteVehicle } = useFleetStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | VehicleStatus>('ALL');
   const [showCreate, setShowCreate] = useState(false);
   const [editingOdometer, setEditingOdometer] = useState<Vehicle | null>(null);
+  const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
+  const [deletingVehicle, setDeletingVehicle] = useState<Vehicle | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [newOdometer, setNewOdometer] = useState('');
   const [newStatus, setNewStatus] = useState<VehicleStatus>('ACTIVE');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -129,6 +134,22 @@ export const VehiclesInventoryView: React.FC = () => {
         ) : null}
       </div>
 
+      {statusNotice ? (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{statusNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-emerald-700 hover:text-emerald-900 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ) : null}
+
       {/* Filters Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative w-full sm:w-80">
@@ -175,7 +196,7 @@ export const VehiclesInventoryView: React.FC = () => {
                   <th className="text-right py-3 px-4">Odómetro</th>
                   <th className="text-left py-3 px-4">Conductor Principal</th>
                   <th className="text-left py-3 px-4">Estado</th>
-                  <th className="text-right py-3 px-4">Acción</th>
+                  <th className="text-right py-3 px-4">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -210,19 +231,44 @@ export const VehiclesInventoryView: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setErrorMsg(null);
-                            setEditingOdometer(v);
-                            setNewOdometer(String(v.currentOdometer));
-                            setNewStatus(v.status);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap"
-                        >
-                          <Gauge className="w-3.5 h-3.5" />
-                          <span>Actualizar km</span>
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setErrorMsg(null);
+                              setEditingOdometer(v);
+                              setNewOdometer(String(v.currentOdometer));
+                              setNewStatus(v.status);
+                            }}
+                            title="Actualizar kilometraje"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap cursor-pointer"
+                          >
+                            <Gauge className="w-3.5 h-3.5" />
+                            <span>Actualizar km</span>
+                          </button>
+                          {isAdmin ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setEditingVehicle(v)}
+                                title={`Editar vehículo ${v.plate}`}
+                                aria-label={`Editar vehículo ${v.plate}`}
+                                className="p-1.5 text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 hover:text-slate-900 rounded-md cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeletingVehicle(v)}
+                                title={`Eliminar vehículo ${v.plate}`}
+                                aria-label={`Eliminar vehículo ${v.plate}`}
+                                className="p-1.5 text-red-600 bg-white border border-red-200 hover:bg-red-50 hover:text-red-700 rounded-md cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -447,6 +493,28 @@ export const VehiclesInventoryView: React.FC = () => {
           </div>
         </div>
       ) : null}
+
+      <EditVehicleModal
+        vehicle={editingVehicle}
+        drivers={drivers}
+        onClose={() => setEditingVehicle(null)}
+        onSuccess={(updated) => setStatusNotice(`Vehículo ${updated.plate} actualizado correctamente.`)}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingVehicle)}
+        title="Eliminar Vehículo"
+        entityLabel={deletingVehicle ? `${deletingVehicle.plate} · ${deletingVehicle.brand} ${deletingVehicle.model}` : ''}
+        description="Esta acción eliminará permanentemente el vehículo de la base de datos junto con sus planes preventivos, órdenes de trabajo y registros históricos asociados."
+        confirmText="Eliminar vehículo"
+        onClose={() => setDeletingVehicle(null)}
+        onConfirm={async () => {
+          if (!deletingVehicle) return;
+          const plate = deletingVehicle.plate;
+          await deleteVehicle(deletingVehicle.id);
+          setStatusNotice(`Vehículo ${plate} eliminado del inventario.`);
+        }}
+      />
     </div>
   );
 };

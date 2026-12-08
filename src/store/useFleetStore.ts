@@ -2,14 +2,20 @@ import { create } from 'zustand';
 import type {
   DashboardKPIs,
   FuelLog,
+  FuelType,
   MaintenancePlanWithStatus,
   MaintenanceRecord,
+  MaintenanceType,
   RestoreBackupResult,
+  Role,
   SafeUser,
   Tenant,
   TenantStatus,
   Vehicle,
+  VehicleStatus,
   WorkOrder,
+  WorkOrderPriority,
+  WorkOrderStatus,
 } from '../types/fleet';
 
 export interface TenantWithCounts extends Tenant {
@@ -125,6 +131,67 @@ interface FleetState {
     mustChangePassword: boolean;
   }>;
   changeMyPassword: (payload: { currentPassword: string; newPassword: string }) => Promise<SafeUser>;
+  updateVehicle: (
+    vehicleId: string,
+    payload: Partial<{
+      plate: string;
+      brand: string;
+      model: string;
+      year: number;
+      vin: string;
+      fuelType: FuelType;
+      currentOdometer: number;
+      baselineKmPerUnit: number;
+      status: VehicleStatus;
+      assignedDriverId: string | null;
+      notes: string | null;
+    }>,
+  ) => Promise<Vehicle>;
+  deleteVehicle: (vehicleId: string) => Promise<void>;
+  updateWorkOrder: (
+    workOrderId: string,
+    payload: Partial<{
+      vehicleId: string;
+      title: string;
+      failureDescription: string;
+      maintenanceType: MaintenanceType;
+      priority: WorkOrderPriority;
+      status: WorkOrderStatus;
+      odometerAtReport: number;
+      assignedMechanicId: string | null;
+      externalWorkshop: string | null;
+      laborCost: number;
+      resolutionNotes: string | null;
+      evidenceUrls: string[];
+    }>,
+  ) => Promise<WorkOrder>;
+  deleteWorkOrder: (workOrderId: string) => Promise<void>;
+  updateSparePart: (
+    workOrderId: string,
+    partId: string,
+    payload: Partial<{
+      sku: string | null;
+      name: string;
+      category: string;
+      quantity: number;
+      unitCost: number;
+      supplier: string | null;
+    }>,
+  ) => Promise<WorkOrder>;
+  deleteSparePart: (workOrderId: string, partId: string) => Promise<WorkOrder>;
+  updateTeamUser: (
+    userId: string,
+    payload: Partial<{
+      name: string;
+      email: string;
+      role: Exclude<Role, 'super_admin'>;
+      phone: string | null;
+      licenseNumber: string | null;
+      specialty: string | null;
+      active: boolean;
+    }>,
+  ) => Promise<SafeUser>;
+  deleteTeamUser: (userId: string) => Promise<void>;
 }
 
 export const useFleetStore = create<FleetState>((set, get) => ({
@@ -507,5 +574,110 @@ export const useFleetStore = create<FleetState>((set, get) => ({
     }
 
     return data.user;
+  },
+
+  updateVehicle: async (vehicleId, payload) => {
+    const updated = await get().apiRequest<Vehicle>(`/api/vehicles/${encodeURIComponent(vehicleId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    set((state) => ({
+      vehicles: state.vehicles.map((v) => (v.id === vehicleId ? updated : v)),
+    }));
+    await get().refreshWorkspaceData();
+    return updated;
+  },
+
+  deleteVehicle: async (vehicleId) => {
+    await get().apiRequest(`/api/vehicles/${encodeURIComponent(vehicleId)}`, {
+      method: 'DELETE',
+    });
+    set((state) => ({
+      vehicles: state.vehicles.filter((v) => v.id !== vehicleId),
+      maintenancePlans: state.maintenancePlans.filter((p) => p.vehicleId !== vehicleId),
+      workOrders: state.workOrders.filter((w) => w.vehicleId !== vehicleId),
+      fuelLogs: state.fuelLogs.filter((f) => f.vehicleId !== vehicleId),
+    }));
+    await get().refreshWorkspaceData();
+  },
+
+  updateWorkOrder: async (workOrderId, payload) => {
+    const updated = await get().apiRequest<WorkOrder>(`/api/work-orders/${encodeURIComponent(workOrderId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    set((state) => ({
+      workOrders: state.workOrders.map((w) => (w.id === workOrderId ? updated : w)),
+    }));
+    await get().refreshWorkspaceData();
+    return updated;
+  },
+
+  deleteWorkOrder: async (workOrderId) => {
+    await get().apiRequest(`/api/work-orders/${encodeURIComponent(workOrderId)}`, {
+      method: 'DELETE',
+    });
+    set((state) => ({
+      workOrders: state.workOrders.filter((w) => w.id !== workOrderId),
+    }));
+    await get().refreshWorkspaceData();
+  },
+
+  updateSparePart: async (workOrderId, partId, payload) => {
+    const updatedOrder = await get().apiRequest<WorkOrder>(
+      `/api/work-orders/${encodeURIComponent(workOrderId)}/parts/${encodeURIComponent(partId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    );
+    set((state) => ({
+      workOrders: state.workOrders.map((w) => (w.id === workOrderId ? updatedOrder : w)),
+    }));
+    await get().refreshWorkspaceData();
+    return updatedOrder;
+  },
+
+  deleteSparePart: async (workOrderId, partId) => {
+    const updatedOrder = await get().apiRequest<WorkOrder>(
+      `/api/work-orders/${encodeURIComponent(workOrderId)}/parts/${encodeURIComponent(partId)}`,
+      {
+        method: 'DELETE',
+      },
+    );
+    set((state) => ({
+      workOrders: state.workOrders.map((w) => (w.id === workOrderId ? updatedOrder : w)),
+    }));
+    await get().refreshWorkspaceData();
+    return updatedOrder;
+  },
+
+  updateTeamUser: async (userId, payload) => {
+    const updated = await get().apiRequest<SafeUser>(`/api/users/${encodeURIComponent(userId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    set((state) => ({
+      teamUsers: state.teamUsers.map((u) => (u.id === userId ? updated : u)),
+      user: state.user?.id === userId ? updated : state.user,
+    }));
+    await get().refreshWorkspaceData();
+    return updated;
+  },
+
+  deleteTeamUser: async (userId) => {
+    await get().apiRequest(`/api/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    });
+    set((state) => ({
+      teamUsers: state.teamUsers.filter((u) => u.id !== userId),
+      vehicles: state.vehicles.map((v) =>
+        v.assignedDriverId === userId ? { ...v, assignedDriverId: null, assignedDriverName: null } : v,
+      ),
+      workOrders: state.workOrders.map((w) =>
+        w.assignedMechanicId === userId ? { ...w, assignedMechanicId: null, assignedMechanicName: null } : w,
+      ),
+    }));
+    await get().refreshWorkspaceData();
   },
 }));

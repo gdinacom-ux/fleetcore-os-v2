@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Key, Plus, X } from 'lucide-react';
+import { CheckCircle2, Key, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useFleetStore } from '../../store/useFleetStore';
+import type { SafeUser } from '../../types/fleet';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { EditTeamUserModal } from './EditTeamUserModal';
 import { ResetPasswordModal, type ResetPasswordTarget } from './ResetPasswordModal';
 
 const ROLE_LABELS: Record<string, string> = {
@@ -10,13 +13,15 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 export const TeamManagementView: React.FC = () => {
-  const { user, teamUsers, apiRequest, refreshWorkspaceData } = useFleetStore();
+  const { user, teamUsers, apiRequest, refreshWorkspaceData, deleteTeamUser } = useFleetStore();
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [resetTarget, setResetTarget] = useState<ResetPasswordTarget | null>(null);
+  const [editingMember, setEditingMember] = useState<SafeUser | null>(null);
+  const [deletingMember, setDeletingMember] = useState<SafeUser | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const canResetPasswords = user?.role === 'tenant_admin' || user?.role === 'super_admin';
+  const canManageUsers = user?.role === 'tenant_admin' || user?.role === 'super_admin';
   const [form, setForm] = useState({
     name: '',
     email: '',
@@ -93,48 +98,80 @@ export const TeamManagementView: React.FC = () => {
                 <th className="text-left py-3 px-4">Rol RBAC</th>
                 <th className="text-left py-3 px-4">Licencia / Especialidad</th>
                 <th className="text-left py-3 px-4">Teléfono</th>
-                {canResetPasswords ? <th className="text-right py-3 px-4">Acciones</th> : null}
+                {canManageUsers ? <th className="text-right py-3 px-4">Acciones</th> : null}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {teamUsers.map((u) => (
-                <tr key={u.id} className="hover:bg-slate-50/70">
-                  <td className="py-3 px-4 font-medium text-slate-900">
-                    <div>{u.name}</div>
-                    {u.mustChangePassword ? (
-                      <div className="text-[11px] font-medium text-amber-700 mt-0.5">
-                        Cambio de clave pendiente
+              {teamUsers.map((u) => {
+                const isSelf = u.id === user?.id;
+                return (
+                  <tr key={u.id} className="hover:bg-slate-50/70">
+                    <td className="py-3 px-4 font-medium text-slate-900">
+                      <div className="flex items-center gap-2">
+                        <span>{u.name}</span>
+                        {!u.active ? (
+                          <span className="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-600 rounded border border-slate-200">
+                            Inactivo
+                          </span>
+                        ) : null}
                       </div>
-                    ) : null}
-                  </td>
-                  <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600">{u.email}</td>
-                  <td className="py-3 px-4 text-xs font-semibold text-slate-800">{ROLE_LABELS[u.role] || u.role}</td>
-                  <td className="py-3 px-4 text-xs text-slate-600">
-                    {u.licenseNumber || u.specialty || '—'}
-                  </td>
-                  <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600">{u.phone || '—'}</td>
-                  {canResetPasswords ? (
-                    <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setResetTarget({
-                            id: u.id,
-                            name: u.name,
-                            email: u.email,
-                            roleLabel: ROLE_LABELS[u.role] || u.role,
-                          })
-                        }
-                        title={`Restablecer contraseña de ${u.name}`}
-                        className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                      >
-                        <Key className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Restablecer Contraseña</span>
-                      </button>
+                      {u.mustChangePassword ? (
+                        <div className="text-[11px] font-medium text-amber-700 mt-0.5">
+                          Cambio de clave pendiente
+                        </div>
+                      ) : null}
                     </td>
-                  ) : null}
-                </tr>
-              ))}
+                    <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600">{u.email}</td>
+                    <td className="py-3 px-4 text-xs font-semibold text-slate-800">{ROLE_LABELS[u.role] || u.role}</td>
+                    <td className="py-3 px-4 text-xs text-slate-600">
+                      {u.licenseNumber || u.specialty || '—'}
+                    </td>
+                    <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600">{u.phone || '—'}</td>
+                    {canManageUsers ? (
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingMember(u)}
+                            title={`Editar colaborador ${u.name}`}
+                            aria-label={`Editar colaborador ${u.name}`}
+                            className="p-1.5 text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 hover:text-slate-900 rounded-lg cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setResetTarget({
+                                id: u.id,
+                                name: u.name,
+                                email: u.email,
+                                roleLabel: ROLE_LABELS[u.role] || u.role,
+                              })
+                            }
+                            title={`Restablecer contraseña de ${u.name}`}
+                            className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <Key className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Restablecer Contraseña</span>
+                          </button>
+                          {!isSelf ? (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingMember(u)}
+                              title={`Eliminar colaborador ${u.name}`}
+                              aria-label={`Eliminar colaborador ${u.name}`}
+                              className="p-1.5 text-red-600 bg-white border border-red-200 hover:bg-red-50 hover:text-red-700 rounded-lg cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -251,6 +288,28 @@ export const TeamManagementView: React.FC = () => {
           setStatusNotice(
             `Se generó una contraseña temporal para ${result.email}. Deberá cambiarla al iniciar sesión.`,
           );
+        }}
+      />
+
+      <EditTeamUserModal
+        member={editingMember}
+        isSelf={editingMember?.id === user?.id}
+        onClose={() => setEditingMember(null)}
+        onSuccess={(updated) => setStatusNotice(`Colaborador ${updated.name} actualizado correctamente.`)}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(deletingMember)}
+        title="Eliminar Colaborador"
+        entityLabel={deletingMember ? `${deletingMember.name} · ${deletingMember.email}` : ''}
+        description="Esta acción eliminará al usuario del equipo y desvinculará su asignación como conductor o mecánico en vehículos y órdenes existentes."
+        confirmText="Eliminar colaborador"
+        onClose={() => setDeletingMember(null)}
+        onConfirm={async () => {
+          if (!deletingMember) return;
+          const memberName = deletingMember.name;
+          await deleteTeamUser(deletingMember.id);
+          setStatusNotice(`Colaborador ${memberName} eliminado del equipo.`);
         }}
       />
     </div>

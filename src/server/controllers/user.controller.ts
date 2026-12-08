@@ -20,6 +20,16 @@ const createUserSchema = z.object({
   specialty: z.string().trim().max(80).optional(),
 });
 
+const updateUserSchema = z.object({
+  email: z.string().trim().email('Correo inválido.').optional(),
+  name: z.string().trim().min(2, 'Nombre obligatorio.').max(100).optional(),
+  role: z.enum(['tenant_admin', 'mechanic', 'driver']).optional(),
+  phone: z.string().trim().max(30).nullable().optional(),
+  licenseNumber: z.string().trim().max(40).nullable().optional(),
+  specialty: z.string().trim().max(80).nullable().optional(),
+  active: z.boolean().optional(),
+});
+
 function generateTemporaryPassword(): string {
   const digits = String(crypto.randomInt(0, 10000)).padStart(4, '0');
   return `FleetCore${digits}!`;
@@ -121,6 +131,113 @@ export async function resetUserPassword(req: AuthedRequest, res: Response, next:
         temporaryPassword,
         mustChangePassword: true,
       },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function updateUserController(req: AuthedRequest, res: Response, next: NextFunction) {
+  try {
+    const actor = req.currentUser;
+    if (!actor) return sendError(res, 401, 'No autenticado.');
+
+    const targetUserId = String(req.params.id || '').trim();
+    if (!targetUserId) return sendError(res, 400, 'El identificador del usuario es obligatorio.');
+
+    const parsed = updateUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return sendError(res, 400, parsed.error.issues[0]?.message || 'Datos de usuario inválidos.');
+    }
+
+    const targetUser = await fleetRepo.findUserById(targetUserId);
+    if (!targetUser) return sendError(res, 404, 'Usuario no encontrado.');
+
+    if (actor.role !== 'super_admin') {
+      if (!actor.tenantId || targetUser.role === 'super_admin' || targetUser.tenantId !== actor.tenantId) {
+        return sendError(res, 403, 'No tienes permisos para editar usuarios fuera de tu empresa.');
+      }
+    }
+
+    if (actor.id === targetUser.id) {
+      if (parsed.data.active === false) {
+        return sendError(res, 400, 'No puedes desactivar tu propia cuenta en sesión.');
+      }
+      if (parsed.data.role && parsed.data.role !== actor.role) {
+        return sendError(res, 400, 'No puedes cambiar el rol de tu propia cuenta en sesión.');
+      }
+    }
+
+    const updated = await fleetRepo.updateUser(targetUser.id, parsed.data);
+    if (!updated) return sendError(res, 404, 'Usuario no encontrado.');
+
+    await appendAuditLog({
+      tenantId: updated.tenantId || actor.tenantId || 'platform',
+      userId: actor.id,
+      userEmail: actor.email,
+      action: 'USER_UPDATED',
+      entity: 'User',
+      entityId: updated.id,
+      metadata: { targetEmail: updated.email, targetRole: updated.role, active: updated.active },
+      ip: req.ip,
+    });
+
+    return res.json({
+      success: true,
+      message: 'Colaborador actualizado.',
+      data: sanitizeUser(updated),
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'EMAIL_EXISTS') {
+      return sendError(res, 409, 'Ya existe un usuario registrado con ese correo electrónico.');
+    }
+    return next(err);
+  }
+}
+
+export async function deleteUserController(req: AuthedRequest, res: Response, next: NextFunction) {
+  try {
+    const actor = req.currentUser;
+    if (!actor) return sendError(res, 401, 'No autenticado.');
+
+    const targetUserId = String(req.params.id || '').trim();
+    if (!targetUserId) return sendError(res, 400, 'El identificador del usuario es obligatorio.');
+
+    const targetUser = await fleetRepo.findUserById(targetUserId);
+    if (!targetUser) return sendError(res, 404, 'Usuario no encontrado.');
+
+    if (actor.role !== 'super_admin') {
+      if (!actor.tenantId || targetUser.role === 'super_admin' || targetUser.tenantId !== actor.tenantId) {
+        return sendError(res, 403, 'No tienes permisos para eliminar usuarios fuera de tu empresa.');
+      }
+    }
+
+    if (targetUser.role === 'super_admin') {
+      return sendError(res, 403, 'No está permitido eliminar cuentas Super Admin.');
+    }
+
+    if (actor.id === targetUser.id) {
+      return sendError(res, 400, 'No puedes eliminar tu propia cuenta en sesión.');
+    }
+
+    const deleted = await fleetRepo.deleteUser(targetUser.id);
+    if (!deleted) return sendError(res, 404, 'Usuario no encontrado.');
+
+    await appendAuditLog({
+      tenantId: targetUser.tenantId || actor.tenantId || 'platform',
+      userId: actor.id,
+      userEmail: actor.email,
+      action: 'USER_DELETED',
+      entity: 'User',
+      entityId: targetUser.id,
+      metadata: { targetEmail: targetUser.email, targetRole: targetUser.role },
+      ip: req.ip,
+    });
+
+    return res.json({
+      success: true,
+      message: `Usuario ${targetUser.name} eliminado.`,
+      data: { id: targetUser.id },
     });
   } catch (err) {
     return next(err);

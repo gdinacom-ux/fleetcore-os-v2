@@ -14,6 +14,11 @@ export const createWorkOrderSchema = z.object({
 });
 
 export const updateWorkOrderSchema = z.object({
+  vehicleId: z.string().trim().min(1, 'Debes seleccionar un vehículo.').optional(),
+  title: z.string().trim().min(3, 'Describe brevemente la falla o requerimiento.').max(140).optional(),
+  failureDescription: z.string().trim().min(5, 'Detalla los síntomas o falla reportada.').max(2000).optional(),
+  maintenanceType: z.enum(['PREVENTIVE', 'CORRECTIVE', 'INSPECTION']).optional(),
+  odometerAtReport: z.coerce.number().int().min(0).max(5_000_000).optional(),
   assignedMechanicId: z.string().trim().min(1).nullable().optional(),
   externalWorkshop: z.string().trim().max(120).nullable().optional(),
   priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']).optional(),
@@ -32,6 +37,9 @@ export const addSparePartSchema = z.object({
   supplier: z.string().trim().max(120).nullable().optional(),
 });
 
+export const updateSparePartSchema = addSparePartSchema.partial();
+
 export type CreateWorkOrderDTO = z.infer<typeof createWorkOrderSchema>;
 export type UpdateWorkOrderDTO = z.infer<typeof updateWorkOrderSchema>;
 export type AddSparePartDTO = z.infer<typeof addSparePartSchema>;
+export type UpdateSparePartDTO = z.infer<typeof updateSparePartSchema>;

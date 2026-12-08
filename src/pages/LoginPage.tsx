@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, Building2, CheckCircle2, ShieldCheck, Wrench } from 'lucide-react';
 import { BrandLogo } from '../components/fleet/BrandLogo';
+import { PWAInstallButton } from '../components/fleet/PWAInstallButton';
 import { useTenantTheme } from '../hooks/useTenantTheme';
 import { useFleetStore } from '../store/useFleetStore';
 
@@ -48,8 +49,8 @@ export const LoginPage: React.FC = () => {
 
   const [mode, setMode] = useState<'login' | 'trial'>('login');
 
-  const [email, setEmail] = useState('admin@andina.com');
-  const [password, setPassword] = useState('Admin123!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
 
   const [brandName, setBrandName] = useState('');
   const [slug, setSlug] = useState('');
@@ -58,7 +59,7 @@ export const LoginPage: React.FC = () => {
   const [adminPassword, setAdminPassword] = useState('');
   const [plan, setPlan] = useState<'starter' | 'pro' | 'enterprise'>('pro');
 
-  const showDemo = import.meta.env.VITE_SHOW_DEMO_CREDENTIALS !== 'false';
+  const showDemo = import.meta.env.VITE_SHOW_DEMO_CREDENTIALS === 'true';
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,8 +117,10 @@ export const LoginPage: React.FC = () => {
             </div>
           </div>
 
-          {publicTenants.length > 0 ? (
-            <div className="flex items-center gap-2 bg-white/10 backdrop-blur-sm border border-white/20 rounded-lg px-2.5 py-1.5">
+          <div className="flex items-center gap-2">
+            <PWAInstallButton variant="dark" compact />
+            {publicTenants.length > 0 ? (
+              <div className="flex items-center gap-2 bg-white/10 backdrop-blur-sm border border-white/20 rounded-lg px-2.5 py-1.5">
               <Building2 className="w-3.5 h-3.5 text-white/80 shrink-0" />
               <select
                 aria-label="Seleccionar marca de empresa"
@@ -138,9 +141,10 @@ export const LoginPage: React.FC = () => {
                 </option>
               </select>
             </div>
-          ) : (
-            <span className="text-xs font-medium text-white/80">Multi-Tenant · PostgreSQL + Prisma</span>
-          )}
+            ) : (
+              <span className="text-xs font-medium text-white/80">Multi-Tenant · PostgreSQL + Prisma</span>
+            )}
+          </div>
         </div>
 
         <div className="relative z-10 p-8 lg:p-12 max-w-2xl">

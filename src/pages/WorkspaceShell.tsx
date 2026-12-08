@@ -18,6 +18,7 @@ import { BrandingSettingsView } from '../components/fleet/BrandingSettingsView';
 import { ExecutiveDashboardView } from '../components/fleet/ExecutiveDashboardView';
 import { FuelControlView } from '../components/fleet/FuelControlView';
 import { PreventiveMaintenanceView } from '../components/fleet/PreventiveMaintenanceView';
+import { PWAInstallButton } from '../components/fleet/PWAInstallButton';
 import { TeamManagementView } from '../components/fleet/TeamManagementView';
 import { VehiclesInventoryView } from '../components/fleet/VehiclesInventoryView';
 import { WorkOrdersView } from '../components/fleet/WorkOrdersView';
@@ -240,8 +241,11 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ initialTab }) =>
             </div>
           </div>
 
-          <div className="text-xs text-slate-500 shrink-0 hidden sm:block">
-            {user?.role === 'tenant_admin' ? 'Rol: Admin Flota' : 'Rol: Mecánico'}
+          <div className="flex items-center gap-3 shrink-0">
+            <PWAInstallButton variant="outline" compact />
+            <span className="text-xs text-slate-500 hidden sm:inline">
+              {user?.role === 'tenant_admin' ? 'Rol: Admin Flota' : 'Rol: Mecánico'}
+            </span>
           </div>
         </header>
 

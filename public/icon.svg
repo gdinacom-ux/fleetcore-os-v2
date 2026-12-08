@@ -1,5 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="96" fill="#0A0B0E" />
-  <path d="M128 152H384V212H292V380H220V212H128V152Z" fill="#F59E0B" />
-  <path d="M156 380H356" stroke="#F4F4F5" stroke-width="24" stroke-linecap="round" />
+  <rect width="512" height="512" rx="108" fill="#111827" />
+  <rect x="36" y="36" width="440" height="440" rx="84" fill="#0F172A" stroke="#1E293B" stroke-width="6" />
+  <!-- FleetCore Shield / Chassis Emblem with generous safe zone padding -->
+  <path d="M126 176C126 158.327 140.327 144 158 144H306C323.673 144 338 158.327 338 176V298H126V176Z" fill="#2563EB" />
+  <path d="M338 202H374.4C384.8 202 394.4 207.5 399.7 216.4L420 250.5V298H338V202Z" fill="#38BDF8" />
+  <rect x="150" y="170" width="164" height="22" rx="8" fill="#DBEAFE" />
+  <rect x="150" y="206" width="112" height="16" rx="8" fill="#93C5FD" />
+  <rect x="114" y="294" width="318" height="24" rx="12" fill="#F8FAFC" />
+  <circle cx="182" cy="340" r="34" fill="#111827" stroke="#F8FAFC" stroke-width="14" />
+  <circle cx="364" cy="340" r="34" fill="#111827" stroke="#F8FAFC" stroke-width="14" />
 </svg>

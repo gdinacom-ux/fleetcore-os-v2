@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/fleet/BrandLogo';
 import { BrandingSettingsView } from '../components/fleet/BrandingSettingsView';
+import { PWAInstallButton } from '../components/fleet/PWAInstallButton';
 import { ResetPasswordModal, type ResetPasswordTarget } from '../components/fleet/ResetPasswordModal';
 import { RestoreBackupSection } from '../components/fleet/RestoreBackupSection';
 import { daysUntil, fileToDataUrl, formatShortDate } from '../lib/formatters';
@@ -425,6 +426,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({ initialTab
         </nav>
 
         <div className="flex items-center gap-3 shrink-0">
+          <PWAInstallButton variant="outline" compact />
           <span className="text-xs text-slate-500 hidden sm:inline">{user?.name}</span>
           <button
             type="button"

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Camera, CheckCircle2, Fuel, LogOut, Truck, Wrench } from 'lucide-react';
 import { BrandLogo } from '../components/fleet/BrandLogo';
+import { PWAInstallButton } from '../components/fleet/PWAInstallButton';
 import { useTenantTheme } from '../hooks/useTenantTheme';
 import { TRAFFIC_LIGHT_META, VEHICLE_STATUS_META, fileToDataUrl, formatCurrency, formatKm } from '../lib/formatters';
 import { useFleetStore } from '../store/useFleetStore';
@@ -125,14 +126,17 @@ export const DriverMobileApp: React.FC = () => {
             <div className="text-[11px] opacity-80 truncate">Conductor · {user?.name}</div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={logout}
-          className="px-3 py-2 text-xs font-medium bg-white/15 hover:bg-white/25 rounded-lg flex items-center gap-1.5 shrink-0"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Salir</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton variant="dark" compact />
+          <button
+            type="button"
+            onClick={logout}
+            className="px-3 py-2 text-xs font-medium bg-white/15 hover:bg-white/25 rounded-lg flex items-center gap-1.5 shrink-0"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Salir</span>
+          </button>
+        </div>
       </header>
 
       <main className="w-full max-w-lg flex-1 p-4 pb-24 space-y-4">

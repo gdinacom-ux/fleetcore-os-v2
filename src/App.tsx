@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ForcePasswordChangeModal } from './components/fleet/ForcePasswordChangeModal';
+import { OfflineIndicator } from './components/fleet/OfflineIndicator';
 import { TenantThemeProvider } from './hooks/useTenantTheme';
 import { DriverMobileApp } from './pages/DriverMobileApp';
 import { LoginPage } from './pages/LoginPage';
@@ -68,6 +69,7 @@ export function App() {
             <Route path="*" element={<Navigate to={defaultRouteForUser()} replace />} />
           </Routes>
         )}
+        <OfflineIndicator />
       </BrowserRouter>
     </TenantThemeProvider>
   );
